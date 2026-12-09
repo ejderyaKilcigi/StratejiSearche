@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="StratejiSearche.Core/StratejiSearche.Core.csproj" />
+  <Project Path="StratejiSearche/StratejiSearche.csproj" />
+</Solution>
