@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using StratejiSearche.Core;
+using static StratejiSearche.ChartKit;
 
 namespace StratejiSearche;
 
@@ -20,6 +21,7 @@ public partial class Form1
     private PaperTradingRunner? _paperRunner;
     private CancellationTokenSource? _paperCts;
     private Task? _paperTask;
+    private TelegramNotifier? _telegram;
 
     private TabPage BuildPaperTab()
     {
@@ -30,15 +32,17 @@ public partial class Form1
         btnPaperStop = new Button { Text = "Durdur", Width = 100, Height = 30, Enabled = false };
         numPaperCapital = new NumericUpDown { Minimum = 100, Maximum = 100_000_000, Value = 10_000, Increment = 1000, Width = 100, ThousandsSeparator = true };
         var btnLogs = new Button { Text = "Günlük klasörü", Width = 120, Height = 30 };
+        var btnTelegram = new Button { Text = "Telegram...", Width = 100, Height = 30 };
         top.Controls.Add(btnPaperStart);
         top.Controls.Add(btnPaperStop);
         top.Controls.Add(new Label { Text = "Sanal bakiye (USDT):", AutoSize = true, Margin = new Padding(12, 8, 3, 0) });
         top.Controls.Add(numPaperCapital);
         top.Controls.Add(btnLogs);
+        top.Controls.Add(btnTelegram);
         top.Controls.Add(new Label
         {
             AutoSize = true,
-            ForeColor = Color.DimGray,
+            ForeColor = Theme.Muted,
             Margin = new Padding(12, 8, 3, 0),
             Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Gerçek emir gönderilmez."
         });
@@ -99,7 +103,19 @@ public partial class Form1
             Directory.CreateDirectory(PaperTradingRunner.LogFolder);
             Process.Start(new ProcessStartInfo { FileName = PaperTradingRunner.LogFolder, UseShellExecute = true });
         };
-        FormClosing += (_, _) => _paperCts?.Cancel();
+        btnTelegram.Click += (_, _) =>
+        {
+            using var dlg = new TelegramSettingsForm();
+            if (dlg.ShowDialog(this) == DialogResult.OK && _paper != null)
+                AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
+                    "Telegram ayarları kaydedildi. Değişiklikler bir sonraki 'Başlat'ta geçerli olur."));
+        };
+        FormClosing += (_, _) =>
+        {
+            _paperCts?.Cancel();
+            var tg = _telegram;
+            if (tg != null) Task.Run(() => tg.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
+        };
 
         return tab;
     }
@@ -145,6 +161,9 @@ public partial class Form1
             AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
                 $"Başladı: {def.Name} | {symbol} {interval} | {settings.Leverage}x | bakiye {settings.InitialCapital:N0} | günlük: {_paperRunner.LogPath}"));
 
+            await StartTelegramAsync(def.Name, symbol, interval,
+                $"Paper trading başladı. {settings.Leverage}x kaldıraç, sanal bakiye {settings.InitialCapital:N0}.");
+
             _paperCts = new CancellationTokenSource();
             var runner = _paperRunner;
             var token = _paperCts.Token;
@@ -175,7 +194,44 @@ public partial class Form1
             $"Durduruldu. Son bakiye {st.Cash:N2} (getiri %{(st.Cash / st.InitialCapital - 1) * 100:F2}), {st.TradeCount} işlem."));
         _paperCts.Dispose();
         _paperCts = null;
+
+        if (_telegram != null)
+        {
+            var tg = _telegram;
+            _telegram = null;
+            tg.Enqueue(TelegramNotifier.Format(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
+                $"Paper trading durduruldu. Son bakiye {st.Cash:N2} (getiri %{(st.Cash / st.InitialCapital - 1) * 100:F2}), {st.TradeCount} işlem."),
+                _paper.Symbol, _paper.Interval, _paper.StrategyName));
+            await tg.DisposeAsync();
+        }
         btnPaperStart.Enabled = true;
+    }
+
+    /// <summary>Ayarlarda açıksa Telegram göndericisini kurar ve oturum olaylarına bağlar.</summary>
+    private async Task StartTelegramAsync(string strategy, string symbol, string interval, string startMessage)
+    {
+        if (_telegram != null) { await _telegram.DisposeAsync(); _telegram = null; }
+
+        var opts = TelegramSettingsStore.Load();
+        if (!opts.Enabled || !opts.IsConfigured || _paper == null || _paperRunner == null)
+        {
+            AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
+                "Telegram bildirimleri kapalı ('Telegram...' düğmesinden açabilirsin)."));
+            return;
+        }
+
+        var tg = new TelegramNotifier(opts.BotToken, opts.ChatId);
+        tg.Error += msg => OnUi(() => AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Warning, msg)));
+        void Forward(PaperEvent e)
+        {
+            if (opts.Wants(e.Kind)) tg.Enqueue(TelegramNotifier.Format(e, symbol, interval, strategy));
+        }
+        _paper.EventRaised += Forward;
+        _paperRunner.Warning += Forward;
+        _telegram = tg;
+
+        tg.Enqueue(TelegramNotifier.Format(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info, startMessage), symbol, interval, strategy));
+        AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info, "Telegram bildirimleri açık."));
     }
 
     private void OnUi(Action a)
@@ -231,7 +287,7 @@ public partial class Form1
             $"Sermaye {st.Equity:N2} (getiri %{retPct:F2}) | Bakiye {st.Cash:N2} | İşlem {st.TradeCount}\n" +
             $"{pos} | Güncel karar: {PaperTradingSession.DirText(st.PendingTarget)}" +
             (st.Busted ? " | BAKİYE SIFIRLANDI" : "");
-        lblPaperStatus.ForeColor = retPct >= 0 ? Color.DarkGreen : Color.Firebrick;
+        lblPaperStatus.ForeColor = retPct >= 0 ? Theme.Positive : Theme.Negative;
 
         try { RedrawPaperChart(); }
         catch (Exception ex) { plotPaper.Plot.Title("Grafik çizilemedi: " + ex.Message); plotPaper.Refresh(); }

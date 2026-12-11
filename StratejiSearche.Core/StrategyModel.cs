@@ -2,11 +2,17 @@
 
 namespace StratejiSearche.Core;
 
-public enum IndicatorKind { Price, Constant, Volume, Sma, Ema, Rsi, Macd, Bollinger, Atr, Stochastic }
+public enum IndicatorKind
+{
+    Price, Constant, Volume, Sma, Ema, Rsi, Macd, Bollinger, Atr, Stochastic,
+    // Sona eklenir: kayıtlı stratejiler (JSON) ad ile saklandığı için sıra önemli değil ama değerler sabit kalsın
+    Wma, Vwap, Supertrend, ParabolicSar, Ichimoku, Donchian, Adx, Cci, WilliamsR, Mfi, Obv, Roc
+}
 
 public enum Comparator { CrossesAbove, CrossesBelow, Above, Below, EqualTo }
 
-public record ParamInfo(string Name, double Default, double Min, double Max, bool Integer = true);
+/// <param name="Step">Editördeki artış miktarı (0 = tam sayıda 1, ondalıkta 0.1).</param>
+public record ParamInfo(string Name, double Default, double Min, double Max, bool Integer = true, double Step = 0);
 
 public record IndicatorInfo(IndicatorKind Kind, string Name, ParamInfo[] Params, string[] Outputs);
 
@@ -32,6 +38,29 @@ public static class IndicatorCatalog
         new(IndicatorKind.Stochastic, "Stochastic",
             new[] { new ParamInfo("%K periyot", 14, 1, 200), new ParamInfo("%D periyot", 3, 1, 50) },
             new[] { "%K", "%D" }),
+
+        // ---- fiyat üstü (overlay)
+        new(IndicatorKind.Wma, "WMA", new[] { new ParamInfo("Periyot", 20, 1, 1000) }, new[] { "WMA" }),
+        new(IndicatorKind.Vwap, "VWAP (günlük)", None, new[] { "VWAP" }),
+        new(IndicatorKind.Supertrend, "Supertrend",
+            new[] { new ParamInfo("ATR periyot", 10, 1, 200), new ParamInfo("Çarpan", 3, 0.1, 20, false) },
+            new[] { "Supertrend çizgisi", "Yön (1 = yükseliş, -1 = düşüş)" }),
+        new(IndicatorKind.ParabolicSar, "Parabolic SAR",
+            new[] { new ParamInfo("Adım", 0.02, 0.001, 1, false, 0.01), new ParamInfo("Maksimum", 0.2, 0.01, 1, false, 0.01) },
+            new[] { "SAR" }),
+        new(IndicatorKind.Ichimoku, "Ichimoku",
+            new[] { new ParamInfo("Tenkan", 9, 1, 200), new ParamInfo("Kijun (ve kaydırma)", 26, 1, 400), new ParamInfo("Senkou B", 52, 1, 600) },
+            new[] { "Tenkan-sen", "Kijun-sen", "Senkou Span A", "Senkou Span B" }),
+        new(IndicatorKind.Donchian, "Donchian (önceki N mum)", new[] { new ParamInfo("Periyot", 20, 1, 1000) },
+            new[] { "Üst", "Orta", "Alt" }),
+
+        // ---- osilatörler (alt panel)
+        new(IndicatorKind.Adx, "ADX / DMI", new[] { new ParamInfo("Periyot", 14, 2, 200) }, new[] { "ADX", "+DI", "-DI" }),
+        new(IndicatorKind.Cci, "CCI", new[] { new ParamInfo("Periyot", 20, 2, 500) }, new[] { "CCI" }),
+        new(IndicatorKind.WilliamsR, "Williams %R", new[] { new ParamInfo("Periyot", 14, 1, 500) }, new[] { "%R" }),
+        new(IndicatorKind.Mfi, "MFI", new[] { new ParamInfo("Periyot", 14, 2, 500) }, new[] { "MFI" }),
+        new(IndicatorKind.Obv, "OBV", None, new[] { "OBV" }),
+        new(IndicatorKind.Roc, "ROC (% değişim)", new[] { new ParamInfo("Periyot", 12, 1, 1000) }, new[] { "ROC" }),
     };
 
     public static IndicatorInfo Get(IndicatorKind k) => All.First(x => x.Kind == k);

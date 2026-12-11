@@ -1,4 +1,5 @@
 ﻿using StratejiSearche.Core;
+using static StratejiSearche.ChartKit;
 
 namespace StratejiSearche;
 
@@ -25,7 +26,9 @@ public partial class Form1 : Form
     public Form1()
     {
         InitializeComponent();
+        Theme.Load();
         BuildUi();
+        Theme.Attach(this);
         LoadStrategies(null);
     }
 
@@ -65,6 +68,10 @@ public partial class Form1 : Form
         btnEditor.Click += BtnEditor_Click;
         btnRun = new Button { Text = "Testi Çalıştır", Width = 130, Height = 30 };
         btnRun.Click += BtnRun_Click;
+        var btnMarket = new Button { Text = "Piyasa Takibi", Width = 120, Height = 30 };
+        btnMarket.Click += (_, _) => MarketWatchForm.ShowSingle(this);
+        var chkDark = new CheckBox { Text = "Karanlık mod", AutoSize = true, Checked = Theme.IsDark, Margin = new Padding(3, 8, 3, 0) };
+        chkDark.CheckedChanged += (_, _) => Theme.SetDark(chkDark.Checked);
 
         AddField(top, "Sembol", cmbSymbol);
         AddField(top, "Zaman dilimi", cmbInterval);
@@ -77,10 +84,12 @@ public partial class Form1 : Form
         AddField(top, "Funding (%/8s)", numFunding);
         AddField(top, "Yönler", dirPanel);
         AddField(top, " ", btnRun);
+        AddField(top, " ", btnMarket);
+        AddField(top, " ", chkDark);
 
         var summaryPanel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 6, 10, 6) };
         lblSummary = new Label { AutoSize = true, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Text = "Strateji seçip 'Testi Çalıştır'a bas." };
-        lblStatus = new Label { AutoSize = true, Dock = DockStyle.Bottom, ForeColor = Color.DimGray };
+        lblStatus = new Label { AutoSize = true, Dock = DockStyle.Bottom, ForeColor = Theme.Muted };
         summaryPanel.Controls.Add(lblSummary);
         summaryPanel.Controls.Add(lblStatus);
 
@@ -259,6 +268,7 @@ public partial class Form1 : Form
         AddMarkers(pp, result.Trades.Select(t => (t.ExitTime, t.ExitPrice)),
             ScottPlot.MarkerShape.FilledDiamond, ScottPlot.Colors.Orange, 7);
         pp.Axes.DateTimeTicksBottom();
+        Theme.StylePlot(pp);
         pp.Title($"{symbol} {interval}  (yeşil ▲ long giriş, kırmızı ▼ short giriş, turuncu ◆ çıkış)");
         pp.Axes.AutoScale();
         plotPrice.Refresh();
@@ -281,6 +291,7 @@ public partial class Form1 : Form
         pe.ShowLegend();
         pe.Axes.DateTimeTicksBottom();
         pe.Title("Sermaye eğrisi");
+        Theme.StylePlot(pe);
         pe.Axes.AutoScale();
         plotEquity.Refresh();
 

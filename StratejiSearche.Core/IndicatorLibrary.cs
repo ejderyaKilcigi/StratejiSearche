@@ -69,26 +69,7 @@ public static class IndicatorLibrary
                 }
 
             case IndicatorKind.Atr:
-                {
-                    var r = NanArray(n);
-                    if (n <= p1) return r;
-                    var tr = new double[n];
-                    for (int i = 1; i < n; i++)
-                    {
-                        double h = (double)c[i].High, l = (double)c[i].Low, pc = (double)c[i - 1].Close;
-                        tr[i] = Math.Max(h - l, Math.Max(Math.Abs(h - pc), Math.Abs(l - pc)));
-                    }
-                    double atr = 0;
-                    for (int i = 1; i <= p1; i++) atr += tr[i];
-                    atr /= p1;
-                    r[p1] = atr;
-                    for (int i = p1 + 1; i < n; i++)
-                    {
-                        atr = (atr * (p1 - 1) + tr[i]) / p1;
-                        r[i] = atr;
-                    }
-                    return r;
-                }
+                return AtrArr(c, p1);
 
             case IndicatorKind.Stochastic:
                 {
@@ -98,6 +79,113 @@ public static class IndicatorLibrary
                     for (int i = p1 - 1; i < n; i++)
                         k[i] = hh[i] == ll[i] ? 50 : ((double)c[i].Close - ll[i]) / (hh[i] - ll[i]) * 100;
                     return o.Output == 0 ? k : SmaArr(k, p2);
+                }
+
+            case IndicatorKind.Wma:
+                return WmaArr(Closes(c), p1);
+
+            case IndicatorKind.Vwap:
+                return Vwap(c);
+
+            case IndicatorKind.Supertrend:
+                return Supertrend(c, p1, o.P2, o.Output);
+
+            case IndicatorKind.ParabolicSar:
+                return ParabolicSar(c, o.P1 > 0 ? o.P1 : 0.02, o.P2 > 0 ? o.P2 : 0.2);
+
+            case IndicatorKind.Ichimoku:
+                {
+                    var hh1 = RollingExtreme(c, p1, true); var ll1 = RollingExtreme(c, p1, false);
+                    var hh2 = RollingExtreme(c, p2, true); var ll2 = RollingExtreme(c, p2, false);
+                    var tenkan = Mid(hh1, ll1);
+                    var kijun = Mid(hh2, ll2);
+                    if (o.Output == 0) return tenkan;
+                    if (o.Output == 1) return kijun;
+                    double[] span;
+                    if (o.Output == 2)
+                    {
+                        span = new double[n];
+                        for (int i = 0; i < n; i++) span[i] = (tenkan[i] + kijun[i]) / 2;
+                    }
+                    else
+                    {
+                        span = Mid(RollingExtreme(c, p3, true), RollingExtreme(c, p3, false));
+                    }
+                    return Shift(span, p2);   // bulut, Kijun periyodu kadar ileri kaydırılır (sadece geçmiş veri)
+                }
+
+            case IndicatorKind.Donchian:
+                {
+                    // Kırılım stratejileri için: kanal mevcut mumu içermez (önceki p mum)
+                    var up = Shift(RollingExtreme(c, p1, true), 1);
+                    var dn = Shift(RollingExtreme(c, p1, false), 1);
+                    return o.Output == 0 ? up : o.Output == 2 ? dn : Mid(up, dn);
+                }
+
+            case IndicatorKind.Adx:
+                return Adx(c, p1, o.Output);
+
+            case IndicatorKind.Cci:
+                {
+                    var tp = Typical(c);
+                    var sma = SmaArr(tp, p1);
+                    var r = NanArray(n);
+                    for (int i = p1 - 1; i < n; i++)
+                    {
+                        double md = 0;
+                        for (int j = i - p1 + 1; j <= i; j++) md += Math.Abs(tp[j] - sma[i]);
+                        md /= p1;
+                        r[i] = md == 0 ? 0 : (tp[i] - sma[i]) / (0.015 * md);
+                    }
+                    return r;
+                }
+
+            case IndicatorKind.WilliamsR:
+                {
+                    var hh = RollingExtreme(c, p1, true);
+                    var ll = RollingExtreme(c, p1, false);
+                    var r = NanArray(n);
+                    for (int i = p1 - 1; i < n; i++)
+                        r[i] = hh[i] == ll[i] ? -50 : (hh[i] - (double)c[i].Close) / (hh[i] - ll[i]) * -100;
+                    return r;
+                }
+
+            case IndicatorKind.Mfi:
+                {
+                    var tp = Typical(c);
+                    var r = NanArray(n);
+                    double pos = 0, neg = 0;
+                    var flowPos = new double[n];
+                    var flowNeg = new double[n];
+                    for (int i = 1; i < n; i++)
+                    {
+                        double mf = tp[i] * (double)c[i].Volume;
+                        if (tp[i] > tp[i - 1]) flowPos[i] = mf; else if (tp[i] < tp[i - 1]) flowNeg[i] = mf;
+                        pos += flowPos[i]; neg += flowNeg[i];
+                        if (i > p1) { pos -= flowPos[i - p1]; neg -= flowNeg[i - p1]; }
+                        if (i >= p1) r[i] = neg <= 0 ? 100 : pos <= 0 ? 0 : 100 - 100 / (1 + pos / neg);
+                    }
+                    return r;
+                }
+
+            case IndicatorKind.Obv:
+                {
+                    var r = new double[n];
+                    for (int i = 1; i < n; i++)
+                    {
+                        double v = (double)c[i].Volume;
+                        r[i] = r[i - 1] + (c[i].Close > c[i - 1].Close ? v : c[i].Close < c[i - 1].Close ? -v : 0);
+                    }
+                    return r;
+                }
+
+            case IndicatorKind.Roc:
+                {
+                    var close = Closes(c);
+                    var r = NanArray(n);
+                    for (int i = p1; i < n; i++)
+                        r[i] = close[i - p1] == 0 ? double.NaN : (close[i] / close[i - p1] - 1) * 100;
+                    return r;
                 }
         }
         return NanArray(n);
@@ -173,6 +261,204 @@ public static class IndicatorLibrary
             if (i >= p - 1) r[i] = vals[dq[head]];
         }
         return r;
+    }
+
+    private static double[] Typical(IReadOnlyList<Candle> c) =>
+        c.Select(x => ((double)x.High + (double)x.Low + (double)x.Close) / 3).ToArray();
+
+    private static double[] Mid(double[] a, double[] b)
+    {
+        var r = new double[a.Length];
+        for (int i = 0; i < a.Length; i++) r[i] = (a[i] + b[i]) / 2;   // NaN yayılır
+        return r;
+    }
+
+    /// <summary>Diziyi 'by' mum ileri kaydırır: r[i] = v[i - by]. Yalnızca geçmiş veri kullanılır.</summary>
+    private static double[] Shift(double[] v, int by)
+    {
+        var r = NanArray(v.Length);
+        for (int i = by; i < v.Length; i++) r[i] = v[i - by];
+        return r;
+    }
+
+    /// <summary>Ağırlıklı hareketli ortalama (son mum en ağır), O(n).</summary>
+    private static double[] WmaArr(double[] v, int p)
+    {
+        var r = NanArray(v.Length);
+        double denom = p * (p + 1) / 2.0;
+        for (int i = p - 1; i < v.Length; i++)
+        {
+            double s = 0;
+            for (int k = 0; k < p; k++) s += v[i - k] * (p - k);
+            r[i] = s / denom;
+        }
+        return r;
+    }
+
+    /// <summary>Wilder ATR. İlk p mum NaN.</summary>
+    private static double[] AtrArr(IReadOnlyList<Candle> c, int p)
+    {
+        int n = c.Count;
+        var r = NanArray(n);
+        if (n <= p) return r;
+        var tr = TrueRange(c);
+        double atr = 0;
+        for (int i = 1; i <= p; i++) atr += tr[i];
+        atr /= p;
+        r[p] = atr;
+        for (int i = p + 1; i < n; i++)
+        {
+            atr = (atr * (p - 1) + tr[i]) / p;
+            r[i] = atr;
+        }
+        return r;
+    }
+
+    private static double[] TrueRange(IReadOnlyList<Candle> c)
+    {
+        var tr = new double[c.Count];
+        for (int i = 1; i < c.Count; i++)
+        {
+            double h = (double)c[i].High, l = (double)c[i].Low, pc = (double)c[i - 1].Close;
+            tr[i] = Math.Max(h - l, Math.Max(Math.Abs(h - pc), Math.Abs(l - pc)));
+        }
+        return tr;
+    }
+
+    /// <summary>Her UTC gününün başında sıfırlanan VWAP (tipik fiyat × hacim).</summary>
+    private static double[] Vwap(IReadOnlyList<Candle> c)
+    {
+        var r = new double[c.Count];
+        double pv = 0, vol = 0;
+        DateTime day = DateTime.MinValue;
+        for (int i = 0; i < c.Count; i++)
+        {
+            if (c[i].OpenTime.Date != day) { day = c[i].OpenTime.Date; pv = 0; vol = 0; }
+            double tp = ((double)c[i].High + (double)c[i].Low + (double)c[i].Close) / 3;
+            double v = (double)c[i].Volume;
+            pv += tp * v; vol += v;
+            r[i] = vol > 0 ? pv / vol : tp;
+        }
+        return r;
+    }
+
+    /// <summary>Supertrend. output 0: çizgi, 1: yön (1 yükseliş / -1 düşüş).</summary>
+    private static double[] Supertrend(IReadOnlyList<Candle> c, int p, double mult, int output)
+    {
+        int n = c.Count;
+        var line = NanArray(n);
+        var dir = NanArray(n);
+        var atr = AtrArr(c, p);
+        double fu = 0, fl = 0;
+        int d = 1;
+        bool started = false;
+        for (int i = 0; i < n; i++)
+        {
+            if (double.IsNaN(atr[i])) continue;
+            double hl2 = ((double)c[i].High + (double)c[i].Low) / 2;
+            double bu = hl2 + mult * atr[i], bl = hl2 - mult * atr[i];
+            double close = (double)c[i].Close;
+            if (!started)
+            {
+                fu = bu; fl = bl;
+                d = close >= hl2 ? 1 : -1;
+                started = true;
+            }
+            else
+            {
+                double pc = (double)c[i - 1].Close;
+                fu = bu < fu || pc > fu ? bu : fu;
+                fl = bl > fl || pc < fl ? bl : fl;
+                if (d == 1 && close < fl) d = -1;
+                else if (d == -1 && close > fu) d = 1;
+            }
+            line[i] = d == 1 ? fl : fu;
+            dir[i] = d;
+        }
+        return output == 1 ? dir : line;
+    }
+
+    /// <summary>Wilder Parabolic SAR. Mum i'nin değeri i. mumun verisiyle (tersine dönüş dahil) kesinleşir.</summary>
+    private static double[] ParabolicSar(IReadOnlyList<Candle> c, double step, double max)
+    {
+        int n = c.Count;
+        var r = NanArray(n);
+        if (n < 2) return r;
+
+        bool up = c[1].Close >= c[0].Close;
+        double sar = up ? (double)c[0].Low : (double)c[0].High;
+        double ep = up ? (double)c[1].High : (double)c[1].Low;
+        double af = step;
+        r[1] = sar;
+
+        for (int i = 2; i < n; i++)
+        {
+            double hi = (double)c[i].High, lo = (double)c[i].Low;
+            sar += af * (ep - sar);
+            if (up)
+            {
+                sar = Math.Min(sar, Math.Min((double)c[i - 1].Low, (double)c[i - 2].Low));
+                if (lo < sar)
+                {
+                    // Tersine dönüş: SAR önceki uç noktaya gider, ama bu mumun aralığının dışında kalır (TA-Lib ile aynı)
+                    up = false; sar = Math.Max(ep, hi); ep = lo; af = step;
+                }
+                else if (hi > ep) { ep = hi; af = Math.Min(af + step, max); }
+            }
+            else
+            {
+                sar = Math.Max(sar, Math.Max((double)c[i - 1].High, (double)c[i - 2].High));
+                if (hi > sar)
+                {
+                    up = true; sar = Math.Min(ep, lo); ep = hi; af = step;
+                }
+                else if (lo < ep) { ep = lo; af = Math.Min(af + step, max); }
+            }
+            r[i] = sar;
+        }
+        return r;
+    }
+
+    /// <summary>Wilder ADX / DMI. output 0: ADX, 1: +DI, 2: -DI.</summary>
+    private static double[] Adx(IReadOnlyList<Candle> c, int p, int output)
+    {
+        int n = c.Count;
+        var adx = NanArray(n);
+        var pdi = NanArray(n);
+        var mdi = NanArray(n);
+        if (n <= 2 * p) return output == 0 ? adx : output == 1 ? pdi : mdi;
+
+        var tr = TrueRange(c);
+        double sTr = 0, sP = 0, sM = 0, sumDx = 0, adxVal = 0;
+        for (int i = 1; i < n; i++)
+        {
+            double upMove = (double)(c[i].High - c[i - 1].High);
+            double downMove = (double)(c[i - 1].Low - c[i].Low);
+            double pdm = upMove > downMove && upMove > 0 ? upMove : 0;
+            double mdm = downMove > upMove && downMove > 0 ? downMove : 0;
+
+            if (i <= p)
+            {
+                sTr += tr[i]; sP += pdm; sM += mdm;
+                if (i < p) continue;
+            }
+            else
+            {
+                sTr = sTr - sTr / p + tr[i];
+                sP = sP - sP / p + pdm;
+                sM = sM - sM / p + mdm;
+            }
+
+            double pd = sTr == 0 ? 0 : 100 * sP / sTr;
+            double md = sTr == 0 ? 0 : 100 * sM / sTr;
+            pdi[i] = pd; mdi[i] = md;
+            double dx = pd + md == 0 ? 0 : 100 * Math.Abs(pd - md) / (pd + md);
+
+            if (i < 2 * p) sumDx += dx;
+            else if (i == 2 * p) { sumDx += dx; adxVal = sumDx / (p + 1); adx[i] = adxVal; }
+            else { adxVal = (adxVal * (p - 1) + dx) / p; adx[i] = adxVal; }
+        }
+        return output == 0 ? adx : output == 1 ? pdi : mdi;
     }
 
     private static double[] EmaArr(double[] v, int p)

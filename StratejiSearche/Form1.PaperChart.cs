@@ -1,4 +1,5 @@
 ﻿using StratejiSearche.Core;
+using static StratejiSearche.ChartKit;
 
 namespace StratejiSearche;
 
@@ -40,7 +41,7 @@ public partial class Form1
         {
             Text = "Son mum henüz kapanmadı: o mumdaki gösterge değerleri kapanışa kadar değişebilir. Kararlar sadece kapanmış mumlarla verilir.",
             AutoSize = true,
-            ForeColor = Color.DimGray,
+            ForeColor = Theme.Muted,
             Margin = new Padding(12, 6, 3, 0)
         });
 
@@ -157,6 +158,7 @@ public partial class Form1
 
         var all = new List<ScottPlot.WinForms.FormsPlot> { plotPaper };
         all.AddRange(_paperSubPlots.Take(subs.Count));
+        Theme.StylePlots(all);
         _pLastL = new double[all.Count];
         _pLastR = new double[all.Count];
         for (int k = 0; k < all.Count; k++)

@@ -88,7 +88,7 @@ public partial class Form1
                     int i = gridStress.Rows.Add(r.Group, r.Name, r.Trades, r.ReturnPct.ToString("0.0"),
                         r.MaxDdPct.ToString("0.0"), r.Note);
                     if (r.Name != "Zarar olasılığı")
-                        gridStress.Rows[i].Cells[3].Style.ForeColor = r.ReturnPct >= 0 ? Color.DarkGreen : Color.Firebrick;
+                        gridStress.Rows[i].Cells[3].Style.ForeColor = r.ReturnPct >= 0 ? Theme.Positive : Theme.Negative;
                 }
                 var cost = rows.Where(r => r.Group == "Maliyet").ToList();
                 var per = rows.Where(r => r.Group == "Dönem").ToList();

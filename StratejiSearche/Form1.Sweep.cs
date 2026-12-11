@@ -137,7 +137,7 @@ public partial class Form1
             SortMode = DataGridViewColumnSortMode.Programmatic
         };
         if (fmt != null) col.DefaultCellStyle.Format = fmt;
-        if (test) col.DefaultCellStyle.BackColor = Color.FromArgb(236, 244, 255);
+        if (test) col.DefaultCellStyle.BackColor = Theme.ColumnHighlight;
         g.Columns.Add(col);
     }
 

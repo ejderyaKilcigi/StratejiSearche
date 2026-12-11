@@ -1,4 +1,5 @@
 ﻿using StratejiSearche.Core;
+using static StratejiSearche.ChartKit;
 
 namespace StratejiSearche;
 
@@ -8,41 +9,6 @@ namespace StratejiSearche;
 /// </summary>
 public partial class Form1
 {
-    // ------------------------------------------------------------ model
-
-    private class ChartSeries
-    {
-        public string Name = "";
-        public double[] X = Array.Empty<double>();
-        public double[] Y = Array.Empty<double>();
-        public ScottPlot.Color LineColor;
-    }
-
-    private class ChartPanel
-    {
-        public string Key = "";
-        public string Title = "";
-        public List<ChartSeries> Lines = new();
-        public List<double> HLines = new();
-        public double? FixedMin, FixedMax;
-    }
-
-    private static readonly ScottPlot.Color[] SeriesPalette =
-    {
-        ScottPlot.Color.FromHex("#1f77b4"), ScottPlot.Color.FromHex("#ff7f0e"),
-        ScottPlot.Color.FromHex("#9467bd"), ScottPlot.Color.FromHex("#8c564b"),
-        ScottPlot.Color.FromHex("#e377c2"), ScottPlot.Color.FromHex("#17becf"),
-        ScottPlot.Color.FromHex("#bcbd22"), ScottPlot.Color.FromHex("#7f7f7f"),
-    };
-    private static readonly ScottPlot.Color WinColor = ScottPlot.Color.FromHex("#15803d");
-    private static readonly ScottPlot.Color LossColor = ScottPlot.Color.FromHex("#dc2626");
-    private static readonly ScottPlot.Color LiqColor = ScottPlot.Color.FromHex("#7f1d1d");
-    private static readonly ScottPlot.Color LongColor = ScottPlot.Color.FromHex("#1d4ed8");
-    private static readonly ScottPlot.Color ShortColor = ScottPlot.Color.FromHex("#7e22ce");
-    private static readonly ScottPlot.Color GuideColor = ScottPlot.Color.FromHex("#888888");
-
-    private static readonly string[] PanelOrder = { "price", "vol", "rsi", "stoch", "macd", "atr" };
-
     // ------------------------------------------------------------ durum
 
     private TableLayoutPanel? _chartLayout;
@@ -223,56 +189,13 @@ public partial class Form1
         _lastL = new double[_chartPlots.Count];
         _lastR = new double[_chartPlots.Count];
 
+        Theme.StylePlots(_chartPlots);
         var (vl, vr) = keepL != null && keepR != null ? (keepL.Value, keepR.Value) : DefaultView();
         ApplyView(vl, vr);
         _syncTimer.Start();
     }
 
-    /// <summary>
-    /// İşlem çizgileri (giriş→çıkış, kârlı yeşil / zararlı kırmızı) ve giriş/çıkış işaretleri.
-    /// Backtest ve paper trading grafikleri aynı işaretleri kullanır. Lejant eklendiyse true döner.
-    /// </summary>
-    private static bool DrawTradeMarks(ScottPlot.Plot pp, IReadOnlyList<Trade> trades, bool links, bool marks)
-    {
-        if (links)
-        {
-            foreach (var t in trades)
-            {
-                var ln = pp.Add.Scatter(
-                    new[] { t.EntryTime.ToOADate(), t.ExitTime.ToOADate() },
-                    new[] { (double)t.EntryPrice, (double)t.ExitPrice });
-                ln.MarkerSize = 0;
-                ln.LineWidth = 3;
-                ln.Color = t.Pnl >= 0 ? WinColor : LossColor;
-            }
-        }
 
-        if (!marks) return false;
-
-        AddMarkerSet(pp, trades.Where(t => IsLong(t)).Select(t => (t.EntryTime, t.EntryPrice)),
-            ScottPlot.MarkerShape.FilledTriangleUp, LongColor, 16, "Long giriş");
-        AddMarkerSet(pp, trades.Where(t => !IsLong(t)).Select(t => (t.EntryTime, t.EntryPrice)),
-            ScottPlot.MarkerShape.FilledTriangleDown, ShortColor, 16, "Short giriş");
-
-        foreach (var g in trades.GroupBy(t => (Kind: ExitKind(t.ExitReason), Win: t.Pnl >= 0)))
-        {
-            var (shape, size) = g.Key.Kind switch
-            {
-                2 => (ScottPlot.MarkerShape.FilledCircle, 15f),
-                1 => (ScottPlot.MarkerShape.FilledSquare, 11f),
-                _ => (ScottPlot.MarkerShape.FilledDiamond, 11f)
-            };
-            string? text = g.Key.Kind switch
-            {
-                2 => "Likidasyon",
-                1 => g.Key.Win ? null : "Stop-loss çıkışı",
-                _ => g.Key.Win ? "Çıkış (kâr)" : "Çıkış (zarar)"
-            };
-            var color = g.Key.Kind == 2 ? LiqColor : (g.Key.Win ? WinColor : LossColor);
-            AddMarkerSet(pp, g.Select(t => (t.ExitTime, t.ExitPrice)), shape, color, size, text);
-        }
-        return true;
-    }
 
     private (double L, double R) DefaultView()
     {
@@ -343,150 +266,6 @@ public partial class Form1
 
     // ------------------------------------------------------------ paneller
 
-    private static string? PanelKey(IndicatorKind k) => k switch
-    {
-        IndicatorKind.Price or IndicatorKind.Sma or IndicatorKind.Ema or IndicatorKind.Bollinger => "price",
-        IndicatorKind.Volume => "vol",
-        IndicatorKind.Rsi => "rsi",
-        IndicatorKind.Stochastic => "stoch",
-        IndicatorKind.Macd => "macd",
-        IndicatorKind.Atr => "atr",
-        _ => null
-    };
-
-    private static string PanelTitle(string key) => key switch
-    {
-        "vol" => "Hacim",
-        "rsi" => "RSI",
-        "stoch" => "Stochastic",
-        "macd" => "MACD",
-        "atr" => "ATR",
-        _ => "Fiyat"
-    };
-
-    private static IEnumerable<(Operand Op, Operand Other)> OperandPairs(StrategyDefinition def)
-    {
-        var groups = new[] { def.LongEntry, def.LongExit, def.ShortEntry, def.ShortExit };
-        foreach (var g in groups)
-            foreach (var c in g.Conditions)
-            {
-                yield return (c.Left, c.Right);
-                yield return (c.Right, c.Left);
-            }
-    }
-
-    private List<ChartPanel> BuildPanels(StrategyDefinition def, List<Candle> candles, double[]? xs = null)
-    {
-        var xAxis = xs ?? _cXs;
-        var panels = new Dictionary<string, ChartPanel>();
-        var seen = new HashSet<string>();
-        int colorIdx = 0;
-
-        ChartPanel Get(string key)
-        {
-            if (!panels.TryGetValue(key, out var panel))
-            {
-                panel = new ChartPanel { Key = key, Title = PanelTitle(key) };
-                if (key is "rsi" or "stoch") { panel.FixedMin = 0; panel.FixedMax = 100; }
-                panels[key] = panel;
-            }
-            return panel;
-        }
-
-        void AddSeries(Operand o)
-        {
-            string? key = PanelKey(o.Kind);
-            if (key == null || o.Kind == IndicatorKind.Price) return;
-            if (!seen.Add(o.Key())) return;
-
-            var (sx, sy) = CleanSeries(xAxis, IndicatorLibrary.Compute(o, candles));
-            if (sx.Length == 0) return;
-
-            Get(key).Lines.Add(new ChartSeries
-            {
-                Name = o.Describe(),
-                X = sx,
-                Y = sy,
-                LineColor = SeriesPalette[colorIdx++ % SeriesPalette.Length]
-            });
-        }
-
-        foreach (var (op, other) in OperandPairs(def))
-        {
-            if (op.Kind == IndicatorKind.Constant)
-            {
-                string? key = other.Kind == IndicatorKind.Constant ? null : PanelKey(other.Kind);
-                if (key != null)
-                {
-                    var target = Get(key);
-                    if (!target.HLines.Contains(op.P1)) target.HLines.Add(op.P1);
-                }
-                continue;
-            }
-
-            switch (op.Kind)
-            {
-                case IndicatorKind.Bollinger:
-                    for (int k = 0; k < 3; k++)
-                        AddSeries(Operand.Of(IndicatorKind.Bollinger, op.P1, op.P2, op.P3, k));
-                    break;
-                case IndicatorKind.Macd:
-                    AddSeries(Operand.Of(IndicatorKind.Macd, op.P1, op.P2, op.P3, 0));
-                    AddSeries(Operand.Of(IndicatorKind.Macd, op.P1, op.P2, op.P3, 1));
-                    var macdPanel = Get("macd");
-                    if (!macdPanel.HLines.Contains(0)) macdPanel.HLines.Add(0);
-                    break;
-                case IndicatorKind.Stochastic:
-                    AddSeries(Operand.Of(IndicatorKind.Stochastic, op.P1, op.P2, op.P3, 0));
-                    AddSeries(Operand.Of(IndicatorKind.Stochastic, op.P1, op.P2, op.P3, 1));
-                    break;
-                default:
-                    AddSeries(op);
-                    break;
-            }
-        }
-
-        return PanelOrder.Where(panels.ContainsKey).Select(k => panels[k]).ToList();
-    }
-
-    private static (double[] X, double[] Y) CleanSeries(double[] xs, double[] ys)
-    {
-        var x = new List<double>();
-        var y = new List<double>();
-        for (int i = 0; i < ys.Length && i < xs.Length; i++)
-        {
-            if (double.IsNaN(ys[i]) || double.IsInfinity(ys[i])) continue;
-            x.Add(xs[i]);
-            y.Add(ys[i]);
-        }
-        return (x.ToArray(), y.ToArray());
-    }
-
-    // ------------------------------------------------------------ Y ekseni sığdırma
-
-    private static int LowerBound(double[] xs, double v)
-    {
-        int i = Array.BinarySearch(xs, v);
-        return i < 0 ? ~i : i;
-    }
-
-    private static void Extend(double[] xs, double[] ys, double l, double r, ref double lo, ref double hi)
-    {
-        for (int i = LowerBound(xs, l); i < xs.Length && xs[i] <= r; i++)
-        {
-            if (ys[i] < lo) lo = ys[i];
-            if (ys[i] > hi) hi = ys[i];
-        }
-    }
-
-    private static (double Lo, double Hi) Pad(double lo, double hi)
-    {
-        if (lo > hi) return (0, 1);
-        double pad = (hi - lo) * 0.06;
-        if (pad <= 0) pad = Math.Max(Math.Abs(hi) * 0.01, 1e-6);
-        return (lo - pad, hi + pad);
-    }
-
     private (double Lo, double Hi) FitPrice(double l, double r)
     {
         double lo = double.MaxValue, hi = double.MinValue;
@@ -502,75 +281,6 @@ public partial class Form1
         return Pad(lo, hi);
     }
 
-    private static (double Lo, double Hi) FitPanel(ChartPanel p, double l, double r)
-    {
-        if (p.FixedMin != null && p.FixedMax != null) return (p.FixedMin.Value - 4, p.FixedMax.Value + 4);
-
-        double lo = double.MaxValue, hi = double.MinValue;
-        foreach (var s in p.Lines) Extend(s.X, s.Y, l, r, ref lo, ref hi);
-        foreach (var h in p.HLines)
-        {
-            if (h < lo) lo = h;
-            if (h > hi) hi = h;
-        }
-        return Pad(lo, hi);
-    }
-
-    // ------------------------------------------------------------ çizim yardımcıları
-
-    private static void LockLeftAxis(ScottPlot.Plot plot)
-    {
-        // Tüm panellerde sol eksen aynı genişlikte olsun ki zaman eksenleri hizalı kalsın
-        plot.Axes.Left.MinimumSize = 90;
-        plot.Axes.Left.MaximumSize = 90;
-    }
-
-    private static void PlotSeries(ScottPlot.Plot plot, ChartSeries s, float width)
-    {
-        var sc = plot.Add.Scatter(s.X, s.Y);
-        sc.MarkerSize = 0;
-        sc.LineWidth = width;
-        sc.Color = s.LineColor;
-        sc.LegendText = s.Name;
-    }
-
-    private static void PlotHLine(ScottPlot.Plot plot, double y, double x1, double x2)
-    {
-        var sc = plot.Add.Scatter(new[] { x1, x2 }, new[] { y, y });
-        sc.MarkerSize = 0;
-        sc.LineWidth = 1;
-        sc.Color = GuideColor;
-    }
-
-    // Yön int (1/-1) da olsa enum (Long/Short) da olsa çalışsın
-    private static bool IsLong(Trade t)
-    {
-        var d = t.Direction.ToString();
-        return d == "1" || d.Equals("Long", StringComparison.OrdinalIgnoreCase);
-    }
-
-    // 2 = likidasyon, 1 = stop-loss, 0 = diğer (sinyal / take-profit)
-    private static int ExitKind(string? reason)
-    {
-        var r = (reason ?? "").ToLowerInvariant();
-        if (r.Contains("lik")) return 2;
-        if (r.Contains("stop")) return 1;
-        return 0;
-    }
-
-    private static void AddMarkerSet(ScottPlot.Plot plot, IEnumerable<(DateTime Time, decimal Price)> points,
-        ScottPlot.MarkerShape shape, ScottPlot.Color color, float size, string? legend)
-    {
-        var list = points.ToList();
-        if (list.Count == 0) return;
-
-        var sc = plot.Add.Scatter(
-            list.Select(p => p.Time.ToOADate()).ToArray(),
-            list.Select(p => (double)p.Price).ToArray());
-        sc.LineWidth = 0;
-        sc.MarkerShape = shape;
-        sc.MarkerSize = size;
-        sc.Color = color;
-        if (legend != null) sc.LegendText = legend;
-    }
+    private List<ChartPanel> BuildPanels(StrategyDefinition def, List<Candle> candles, double[]? xs = null) =>
+        BuildPanelsFor(OperandPairs(def), candles, xs ?? _cXs);
 }

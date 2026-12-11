@@ -73,7 +73,7 @@ public class OperandEditor : GroupBox
             var p = info.Params[i];
             var n = _nums[i];
             n.DecimalPlaces = p.Integer ? 0 : 4;
-            n.Increment = p.Integer ? 1 : 0.1m;
+            n.Increment = p.Step > 0 ? (decimal)p.Step : p.Integer ? 1 : 0.1m;
             n.Minimum = (decimal)p.Min;
             n.Maximum = (decimal)p.Max;
             double v = source != null ? source.GetParam(i) : p.Default;
@@ -253,6 +253,7 @@ public class ConditionDialog : Form
             WithinBars = (int)_within.Value,
             TolerancePct = (double)_tol.Value
         };
+        Theme.Attach(this);
     }
 
     private static Label Lbl(string text, int x, int y) => new() { Text = text, Left = x, Top = y, AutoSize = true };
@@ -350,6 +351,7 @@ public class StrategyEditorForm : Form
         if (_strategies.Count > 0) _list.SelectedIndex = idx >= 0 ? idx : 0;
         _binding = false;
         LoadCurrent();
+        Theme.Attach(this);
     }
 
     private static void AddTab(TabControl tabs, string title, Control content)
