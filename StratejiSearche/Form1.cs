@@ -1,4 +1,4 @@
-using StratejiSearche.Core;
+﻿using StratejiSearche.Core;
 
 namespace StratejiSearche;
 
@@ -12,15 +12,13 @@ public partial class Form1 : Form
         ["1d"] = (TimeSpan.FromDays(1), 365),
     };
 
-    private readonly BinanceDataService _data = new();
-    private readonly Dictionary<string, List<Candle>> _cache = new();
+    private readonly CandleRepository _repo = new(new BinanceDataService());
 
     private ComboBox cmbSymbol = null!, cmbInterval = null!, cmbStrategy = null!;
-    private NumericUpDown numDays = null!, numP1 = null!, numP2 = null!;
-    private NumericUpDown numLev = null!, numSl = null!, numTp = null!;
-    private Label lblP1 = null!, lblP2 = null!, lblSummary = null!, lblStatus = null!;
+    private NumericUpDown numDays = null!, numLev = null!, numSl = null!, numTp = null!, numFunding = null!;
+    private Label lblSummary = null!, lblStatus = null!;
     private CheckBox chkLong = null!, chkShort = null!;
-    private Button btnRun = null!;
+    private Button btnRun = null!, btnEditor = null!;
     private ScottPlot.WinForms.FormsPlot plotPrice = null!, plotEquity = null!;
     private DataGridView gridTrades = null!;
 
@@ -28,6 +26,7 @@ public partial class Form1 : Form
     {
         InitializeComponent();
         BuildUi();
+        LoadStrategies(null);
     }
 
     // ---------------------------------------------------------------- UI kurulumu
@@ -49,12 +48,12 @@ public partial class Form1 : Form
         cmbInterval = Combo(new[] { "15m", "1h", "4h", "1d" }, 60);
         cmbInterval.SelectedIndex = 1;
         numDays = Num(7, 2000, 365, 0, 70);
-        cmbStrategy = Combo(new[] { "EMA Kesişim", "RSI Ortalamaya Dönüş" }, 160);
-        numP1 = Num(2, 200, 20, 0, 70);
-        numP2 = Num(5, 500, 50, 0, 70);
+        cmbStrategy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, DisplayMember = "Name" };
         numLev = Num(1, 10, 1, 0, 60);
         numSl = Num(0, 50, 3, 1, 60);
         numTp = Num(0, 100, 0, 1, 60);
+        numFunding = Num(-1, 1, 0.01m, 3, 65);   // %/8 saat; 0 = funding yok (spot gibi)
+        numFunding.Increment = 0.005m;
 
         chkLong = new CheckBox { Text = "Long", Checked = true, AutoSize = true };
         chkShort = new CheckBox { Text = "Short", Checked = true, AutoSize = true };
@@ -62,6 +61,8 @@ public partial class Form1 : Form
         dirPanel.Controls.Add(chkLong);
         dirPanel.Controls.Add(chkShort);
 
+        btnEditor = new Button { Text = "Strateji Editörü", Width = 130, Height = 30 };
+        btnEditor.Click += BtnEditor_Click;
         btnRun = new Button { Text = "Testi Çalıştır", Width = 130, Height = 30 };
         btnRun.Click += BtnRun_Click;
 
@@ -69,19 +70,16 @@ public partial class Form1 : Form
         AddField(top, "Zaman dilimi", cmbInterval);
         AddField(top, "Gün sayısı", numDays);
         AddField(top, "Strateji", cmbStrategy);
-        lblP1 = AddField(top, "Parametre 1", numP1);
-        lblP2 = AddField(top, "Parametre 2", numP2);
+        AddField(top, " ", btnEditor);
         AddField(top, "Kaldıraç (x)", numLev);
         AddField(top, "Stop-loss (%)", numSl);
         AddField(top, "Take-profit (%)", numTp);
+        AddField(top, "Funding (%/8s)", numFunding);
         AddField(top, "Yönler", dirPanel);
         AddField(top, " ", btnRun);
 
-        cmbStrategy.SelectedIndexChanged += (_, _) => UpdateParamUi();
-        UpdateParamUi();
-
         var summaryPanel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 6, 10, 6) };
-        lblSummary = new Label { AutoSize = true, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Text = "Parametreleri seçip 'Testi Çalıştır'a bas." };
+        lblSummary = new Label { AutoSize = true, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Text = "Strateji seçip 'Testi Çalıştır'a bas." };
         lblStatus = new Label { AutoSize = true, Dock = DockStyle.Bottom, ForeColor = Color.DimGray };
         summaryPanel.Controls.Add(lblSummary);
         summaryPanel.Controls.Add(lblStatus);
@@ -108,6 +106,9 @@ public partial class Form1 : Form
         tabs.TabPages.Add(tabPrice);
         tabs.TabPages.Add(tabEquity);
         tabs.TabPages.Add(tabTrades);
+        tabs.TabPages.Add(BuildSweepTab());
+        tabs.TabPages.Add(BuildStressTab());
+        tabs.TabPages.Add(BuildPaperTab());
 
         // Sıra önemli: Fill önce, Top olanlar sonra eklenir
         Controls.Add(tabs);
@@ -143,28 +144,38 @@ public partial class Form1 : Form
         return lbl;
     }
 
-    private void UpdateParamUi()
+    // ---------------------------------------------------------------- Stratejiler
+
+    private void LoadStrategies(string? select)
     {
-        if (cmbStrategy.SelectedIndex == 0)
-        {
-            lblP1.Text = "Hızlı EMA";
-            lblP2.Text = "Yavaş EMA";
-            numP1.Minimum = 2; numP1.Maximum = 200; numP1.Value = 20;
-            numP2.Minimum = 5; numP2.Maximum = 500; numP2.Value = 50;
-        }
-        else
-        {
-            lblP1.Text = "RSI periyot";
-            lblP2.Text = "Aşırı satım seviyesi";
-            numP1.Minimum = 2; numP1.Maximum = 100; numP1.Value = 14;
-            numP2.Minimum = 5; numP2.Maximum = 45; numP2.Value = 30;
-        }
+        StrategyStore.EnsureSamples();
+        var list = StrategyStore.LoadAll();
+
+        cmbStrategy.Items.Clear();
+        foreach (var s in list) cmbStrategy.Items.Add(s);
+
+        int idx = select == null ? -1 : list.FindIndex(s => s.Name == select);
+        if (list.Count > 0) cmbStrategy.SelectedIndex = idx >= 0 ? idx : 0;
+    }
+
+    private void BtnEditor_Click(object? sender, EventArgs e)
+    {
+        string? current = (cmbStrategy.SelectedItem as StrategyDefinition)?.Name;
+        using var dlg = new StrategyEditorForm(current);
+        dlg.ShowDialog(this);
+        LoadStrategies(dlg.SelectedName ?? current);
     }
 
     // ---------------------------------------------------------------- Testi çalıştır
 
     private async void BtnRun_Click(object? sender, EventArgs e)
     {
+        if (cmbStrategy.SelectedItem is not StrategyDefinition def)
+        {
+            MessageBox.Show("Önce bir strateji seç. 'Strateji Editörü' ile yeni strateji oluşturabilirsin.");
+            return;
+        }
+
         btnRun.Enabled = false;
         try
         {
@@ -173,20 +184,9 @@ public partial class Form1 : Form
             int days = (int)numDays.Value;
             var (span, perYear) = Intervals[interval];
 
-            if (cmbStrategy.SelectedIndex == 0 && numP1.Value >= numP2.Value)
-            {
-                MessageBox.Show("Hızlı EMA, yavaş EMA'dan küçük olmalı.");
-                return;
-            }
-
-            string key = $"{symbol}|{interval}|{days}";
-            if (!_cache.TryGetValue(key, out var candles))
-            {
-                lblStatus.Text = "Veri çekiliyor...";
-                candles = await _data.GetCandlesAsync(
-                    symbol, interval, DateTime.UtcNow.AddDays(-days), DateTime.UtcNow);
-                _cache[key] = candles;
-            }
+            var progress = new Progress<string>(msg => lblStatus.Text = msg);
+            var candles = await _repo.GetCandlesAsync(
+                symbol, interval, DateTime.UtcNow.AddDays(-days), progress);
 
             if (candles.Count < 200)
             {
@@ -194,19 +194,9 @@ public partial class Form1 : Form
                 return;
             }
 
-            IStrategy strategy = cmbStrategy.SelectedIndex == 0
-                ? new EmaCrossStrategy((int)numP1.Value, (int)numP2.Value)
-                : new RsiStrategy((int)numP1.Value, (double)numP2.Value);
+            IStrategy strategy = new RuleBasedStrategy(def);
 
-            var settings = new BacktestSettings
-            {
-                Leverage = numLev.Value,
-                StopLossPct = numSl.Value / 100m,
-                TakeProfitPct = numTp.Value / 100m,
-                AllowLong = chkLong.Checked,
-                AllowShort = chkShort.Checked,
-                PeriodsPerYear = perYear
-            };
+            var settings = ReadSettings(perYear);
 
             lblStatus.Text = "Backtest çalışıyor...";
             var data = candles;
@@ -214,6 +204,7 @@ public partial class Form1 : Form
                 new BacktestEngine().Run(data, strategy.GenerateTargets(data), settings));
 
             ShowResults(symbol, interval, span, candles, strategy, settings, result);
+            SetStressContext(candles, strategy, settings, cmbStrategy.Text);
             lblStatus.Text = $"Hazır. Veri: {candles[0].OpenTime:yyyy-MM-dd} → {candles[^1].OpenTime:yyyy-MM-dd} (UTC)";
         }
         catch (Exception ex)
@@ -225,6 +216,18 @@ public partial class Form1 : Form
             btnRun.Enabled = true;
         }
     }
+
+    /// <summary>Üst çubuktaki kaldıraç, stop, hedef, funding ve yön ayarlarını okur.</summary>
+    private BacktestSettings ReadSettings(double perYear) => new()
+    {
+        Leverage = numLev.Value,
+        StopLossPct = numSl.Value / 100m,
+        TakeProfitPct = numTp.Value / 100m,
+        AllowLong = chkLong.Checked,
+        AllowShort = chkShort.Checked,
+        FundingRatePer8h = numFunding.Value / 100m,
+        PeriodsPerYear = perYear
+    };
 
     // ---------------------------------------------------------------- Sonuçları göster
 
@@ -238,7 +241,8 @@ public partial class Form1 : Form
             $"{strategy.Name} | {symbol} {interval} | {candles.Count} mum | {settings.Leverage}x kaldıraç\n" +
             $"İşlem: {result.Trades.Count} | Getiri: %{result.TotalReturnPct:F1} | Al-Tut: %{holdReturn:F1} | " +
             $"MaxDD: %{result.MaxDrawdownPct:F1} | Kazanma: %{result.WinRatePct:F1} | " +
-            $"PF: {result.ProfitFactor:F2} | Sharpe: {result.Sharpe:F2} | Likidasyon: {result.Liquidations}";
+            $"PF: {FormatPf(result.ProfitFactor)} | Sharpe: {result.Sharpe:F2} | Likidasyon: {result.Liquidations} | " +
+            $"Funding: {-result.Trades.Sum(t => t.Funding):F2}";
 
         // --- Fiyat grafiği + işlem işaretleri
         var ohlcs = candles.Select(c => new ScottPlot.OHLC(
@@ -247,7 +251,7 @@ public partial class Form1 : Form
 
         var pp = plotPrice.Plot;
         pp.Clear();
-        pp.Add.Candlestick(ohlcs);
+        DrawPriceChart(symbol, interval, span, candles, result);
         AddMarkers(pp, result.Trades.Where(t => t.Direction == 1).Select(t => (t.EntryTime, t.EntryPrice)),
             ScottPlot.MarkerShape.FilledTriangleUp, ScottPlot.Colors.Green, 11);
         AddMarkers(pp, result.Trades.Where(t => t.Direction == -1).Select(t => (t.EntryTime, t.EntryPrice)),
@@ -289,9 +293,13 @@ public partial class Form1 : Form
             GirişFiyatı = Math.Round(t.EntryPrice, 2),
             ÇıkışFiyatı = Math.Round(t.ExitPrice, 2),
             Kâr = Math.Round(t.Pnl, 2),
+            Funding = Math.Round(-t.Funding, 2),
             Sebep = t.ExitReason
         }).ToList();
     }
+
+    private static string FormatPf(decimal pf) =>
+        pf >= BacktestEngine.ProfitFactorCap ? "∞" : pf.ToString("F2");
 
     private static void AddMarkers(ScottPlot.Plot plot, IEnumerable<(DateTime Time, decimal Price)> points,
         ScottPlot.MarkerShape shape, ScottPlot.Color color, float size)

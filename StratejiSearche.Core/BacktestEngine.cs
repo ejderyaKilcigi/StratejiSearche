@@ -12,11 +12,19 @@ public class BacktestSettings
     public decimal Leverage { get; set; } = 1m;             // 1 - 10 arası
     public decimal MaintenanceMarginRate { get; set; } = 0.005m;
     public double PeriodsPerYear { get; set; } = 8760;
+
+    /// <summary>
+    /// Vadeli işlem funding oranı (8 saatlik). 0.0001 = %0.01. Pozitifse long öder, short alır.
+    /// 00:00, 08:00, 16:00 UTC'de açık pozisyonun nominal değeri üzerinden işlenir. 0 = spot gibi, funding yok.
+    /// </summary>
+    public decimal FundingRatePer8h { get; set; } = 0.0001m;
+
+    public BacktestSettings Clone() => (BacktestSettings)MemberwiseClone();
 }
 
 public record Trade(
     DateTime EntryTime, DateTime ExitTime, int Direction,
-    decimal EntryPrice, decimal ExitPrice, decimal Pnl, string ExitReason);
+    decimal EntryPrice, decimal ExitPrice, decimal Pnl, string ExitReason, decimal Funding = 0);
 
 public class BacktestResult
 {
@@ -32,115 +40,57 @@ public class BacktestResult
 
 public class BacktestEngine
 {
+    /// <summary>Hiç zararlı işlem yoksa Profit Factor bu değeri alır (sonsuz yerine).</summary>
+    public const decimal ProfitFactorCap = 999m;
+
+    private static readonly long FundingIntervalTicks = TimeSpan.FromHours(8).Ticks;
+
+    /// <summary>Mum süresini veriden çıkarır (ardışık mumlar arasındaki en küçük pozitif fark).</summary>
+    public static TimeSpan DetectBarSpan(IReadOnlyList<Candle> c)
+    {
+        long best = long.MaxValue;
+        for (int i = 1; i < Math.Min(c.Count, 50); i++)
+        {
+            long d = (c[i].OpenTime - c[i - 1].OpenTime).Ticks;
+            if (d > 0 && d < best) best = d;
+        }
+        return best == long.MaxValue ? TimeSpan.FromHours(1) : TimeSpan.FromTicks(best);
+    }
+
+    /// <summary>[open, open+span) aralığına düşen funding anı sayısı (00/08/16 UTC).</summary>
+    public static int FundingEventsInBar(DateTime openTime, TimeSpan span)
+    {
+        long start = openTime.Ticks, end = start + span.Ticks;
+        long first = (start + FundingIntervalTicks - 1) / FundingIntervalTicks * FundingIntervalTicks;
+        if (first >= end) return 0;
+        return (int)((end - 1 - first) / FundingIntervalTicks) + 1;
+    }
+
     public BacktestResult Run(IReadOnlyList<Candle> c, int[] targets, BacktestSettings s)
     {
-        decimal leverage = Math.Clamp(s.Leverage, 1m, 10m);
-        var trades = new List<Trade>();
-        var equity = new List<decimal>();
-
-        decimal cash = s.InitialCapital;
-        int dir = 0, blocked = 0;
-        decimal entry = 0, qty = 0, entryFee = 0, liqPrice = 0;
-        DateTime entryTime = default;
-
-        void Open(int d, decimal price, DateTime time)
-        {
-            decimal fill = d == 1 ? price * (1 + s.SlippageRate) : price * (1 - s.SlippageRate);
-            qty = cash * leverage / fill;
-            entryFee = qty * fill * s.FeeRate;
-            cash -= entryFee;
-            entry = fill;
-            entryTime = time;
-            dir = d;
-
-            decimal dist = 1m / leverage - s.MaintenanceMarginRate;
-            liqPrice = d == 1 ? fill * (1 - dist) : fill * (1 + dist);
-        }
-
-        void Close(decimal price, DateTime time, string reason)
-        {
-            decimal fill = dir == 1 ? price * (1 - s.SlippageRate) : price * (1 + s.SlippageRate);
-            decimal gross = dir * (fill - entry) * qty;
-            decimal exitFee = qty * fill * s.FeeRate;
-            decimal net = gross - exitFee;
-            cash += net;
-            if (cash < 0) cash = 0;
-            trades.Add(new Trade(entryTime, time, dir, entry, fill, net - entryFee, reason));
-            dir = 0;
-        }
-
-        void Liquidate(DateTime time)
-        {
-            // Marjın tamamı kaybedilir
-            decimal lost = cash;
-            cash = 0;
-            trades.Add(new Trade(entryTime, time, dir, entry, liqPrice, -(lost + entryFee), "Likidasyon"));
-            dir = 0;
-        }
-
-        equity.Add(cash);
+        var sim = new TradeSimulator(s, DetectBarSpan(c));
+        var equity = new List<decimal>(c.Count) { sim.Cash };
 
         for (int i = 1; i < c.Count; i++)
         {
             var bar = c[i];
-
-            if (cash <= 0 && dir == 0)   // hesap bitti
+            if (sim.IsBusted)   // hesap bitti
             {
                 equity.Add(0);
                 continue;
             }
 
-            int target = targets[i - 1];   // önceki mum kapanışında verilen karar
-            if (target == 1 && !s.AllowLong) target = 0;
-            if (target == -1 && !s.AllowShort) target = 0;
-
-            if (target != blocked) blocked = 0;
-
-            if (dir != 0 && target != dir)
-                Close(bar.Open, bar.OpenTime, "Sinyal");
-
-            if (dir == 0 && target != 0 && target != blocked)
-                Open(target, bar.Open, bar.OpenTime);
-
-            if (dir != 0)
-            {
-                decimal stop = s.StopLossPct > 0
-                    ? (dir == 1 ? entry * (1 - s.StopLossPct) : entry * (1 + s.StopLossPct))
-                    : 0;
-
-                bool liqHit = dir == 1 ? bar.Low <= liqPrice : bar.High >= liqPrice;
-                bool stopHit = stop > 0 && (dir == 1 ? bar.Low <= stop : bar.High >= stop);
-                bool stopFirst = stopHit && (dir == 1 ? stop > liqPrice : stop < liqPrice);
-
-                if (liqHit && !stopFirst)
-                {
-                    blocked = dir;
-                    Liquidate(bar.OpenTime);
-                }
-                else if (stopHit)
-                {
-                    blocked = dir;
-                    Close(stop, bar.OpenTime, "Stop-Loss");
-                }
-
-                if (dir != 0 && s.TakeProfitPct > 0)
-                {
-                    decimal tp = dir == 1 ? entry * (1 + s.TakeProfitPct) : entry * (1 - s.TakeProfitPct);
-                    bool hit = dir == 1 ? bar.High >= tp : bar.Low <= tp;
-                    if (hit) { blocked = dir; Close(tp, bar.OpenTime, "Take-Profit"); }
-                }
-            }
-
-            equity.Add(dir == 0 ? cash : cash + dir * (bar.Close - entry) * qty);
+            sim.ExecuteAtOpen(targets[i - 1], bar.Open, bar.OpenTime);   // önceki mum kapanışında verilen karar
+            equity.Add(sim.ProcessBar(bar));
         }
 
-        if (dir != 0)
+        if (sim.Direction != 0)
         {
-            Close(c[^1].Close, c[^1].OpenTime, "Test sonu");
-            equity[^1] = cash;
+            sim.ForceClose(c[^1].Close, c[^1].OpenTime, "Test sonu");
+            equity[^1] = sim.Cash;
         }
 
-        return BuildResult(trades, equity, s);
+        return BuildResult(sim.Trades, equity, s);
     }
 
     private static BacktestResult BuildResult(List<Trade> trades, List<decimal> equity, BacktestSettings s)
@@ -149,28 +99,41 @@ public class BacktestEngine
         r.TotalReturnPct = (equity[^1] / s.InitialCapital - 1) * 100;
         r.Liquidations = trades.Count(t => t.ExitReason == "Likidasyon");
 
-        decimal peak = equity[0], maxDd = 0;
-        foreach (var e in equity)
+        // Oranlar double ile hesaplanır (decimal bölme her mumda çok yavaş)
+        var eqD = new double[equity.Count];
+        for (int i = 0; i < eqD.Length; i++) eqD[i] = (double)equity[i];
+
+        double peak = eqD[0], maxDd = 0;
+        foreach (var e in eqD)
         {
             if (e > peak) peak = e;
-            decimal dd = peak > 0 ? (peak - e) / peak : 0;
+            double dd = peak > 0 ? (peak - e) / peak : 0;
             if (dd > maxDd) maxDd = dd;
         }
-        r.MaxDrawdownPct = maxDd * 100;
+        r.MaxDrawdownPct = (decimal)(maxDd * 100);
 
         if (trades.Count > 0)
         {
             r.WinRatePct = (decimal)trades.Count(t => t.Pnl > 0) / trades.Count * 100;
             decimal wins = trades.Where(t => t.Pnl > 0).Sum(t => t.Pnl);
             decimal losses = Math.Abs(trades.Where(t => t.Pnl < 0).Sum(t => t.Pnl));
-            r.ProfitFactor = losses == 0 ? 0 : wins / losses;
+            r.ProfitFactor = losses == 0
+                ? (wins > 0 ? ProfitFactorCap : 0)
+                : Math.Min(ProfitFactorCap, wins / losses);
         }
 
-        var rets = new List<double>();
-        for (int i = 1; i < equity.Count; i++)
-            rets.Add(equity[i - 1] == 0 ? 0 : (double)(equity[i] / equity[i - 1] - 1));
-        double mean = rets.Average();
-        double std = Math.Sqrt(rets.Sum(x => (x - mean) * (x - mean)) / rets.Count);
+        int m = eqD.Length - 1;
+        double mean = 0, sq = 0;
+        if (m > 0)
+        {
+            var rets = new double[m];
+            for (int i = 1; i <= m; i++)
+                rets[i - 1] = eqD[i - 1] == 0 ? 0 : eqD[i] / eqD[i - 1] - 1;
+            mean = rets.Average();
+            foreach (var x in rets) sq += (x - mean) * (x - mean);
+            sq /= m;
+        }
+        double std = Math.Sqrt(sq);
         r.Sharpe = std == 0 ? 0 : mean / std * Math.Sqrt(s.PeriodsPerYear);
 
         return r;

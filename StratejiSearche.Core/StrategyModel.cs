@@ -1,0 +1,136 @@
+﻿using System.Globalization;
+
+namespace StratejiSearche.Core;
+
+public enum IndicatorKind { Price, Constant, Volume, Sma, Ema, Rsi, Macd, Bollinger, Atr, Stochastic }
+
+public enum Comparator { CrossesAbove, CrossesBelow, Above, Below, EqualTo }
+
+public record ParamInfo(string Name, double Default, double Min, double Max, bool Integer = true);
+
+public record IndicatorInfo(IndicatorKind Kind, string Name, ParamInfo[] Params, string[] Outputs);
+
+public static class IndicatorCatalog
+{
+    private static readonly ParamInfo[] None = Array.Empty<ParamInfo>();
+
+    public static readonly IndicatorInfo[] All =
+    {
+        new(IndicatorKind.Price, "Fiyat", None, new[] { "Kapanış", "Açılış", "Yüksek", "Düşük" }),
+        new(IndicatorKind.Constant, "Sabit değer", new[] { new ParamInfo("Değer", 0, -1_000_000_000, 1_000_000_000, false) }, new[] { "Değer" }),
+        new(IndicatorKind.Volume, "Hacim", None, new[] { "Hacim" }),
+        new(IndicatorKind.Sma, "SMA", new[] { new ParamInfo("Periyot", 20, 1, 1000) }, new[] { "SMA" }),
+        new(IndicatorKind.Ema, "EMA", new[] { new ParamInfo("Periyot", 20, 1, 1000) }, new[] { "EMA" }),
+        new(IndicatorKind.Rsi, "RSI", new[] { new ParamInfo("Periyot", 14, 2, 200) }, new[] { "RSI" }),
+        new(IndicatorKind.Macd, "MACD",
+            new[] { new ParamInfo("Hızlı", 12, 2, 200), new ParamInfo("Yavaş", 26, 3, 400), new ParamInfo("Sinyal", 9, 1, 200) },
+            new[] { "MACD çizgisi", "Sinyal", "Histogram" }),
+        new(IndicatorKind.Bollinger, "Bollinger",
+            new[] { new ParamInfo("Periyot", 20, 2, 500), new ParamInfo("Sapma çarpanı", 2, 0.1, 10, false) },
+            new[] { "Üst bant", "Orta bant", "Alt bant" }),
+        new(IndicatorKind.Atr, "ATR", new[] { new ParamInfo("Periyot", 14, 1, 200) }, new[] { "ATR" }),
+        new(IndicatorKind.Stochastic, "Stochastic",
+            new[] { new ParamInfo("%K periyot", 14, 1, 200), new ParamInfo("%D periyot", 3, 1, 50) },
+            new[] { "%K", "%D" }),
+    };
+
+    public static IndicatorInfo Get(IndicatorKind k) => All.First(x => x.Kind == k);
+
+    public static readonly (Comparator Op, string Text)[] Comparators =
+    {
+        (Comparator.CrossesAbove, "aşağıdan yukarı keser"),
+        (Comparator.CrossesBelow, "yukarıdan aşağı keser"),
+        (Comparator.Above, "büyüktür"),
+        (Comparator.Below, "küçüktür"),
+        (Comparator.EqualTo, "eşittir (±tolerans)"),
+    };
+}
+
+public class Operand
+{
+    public IndicatorKind Kind { get; set; } = IndicatorKind.Price;
+    public double P1 { get; set; }
+    public double P2 { get; set; }
+    public double P3 { get; set; }
+    public int Output { get; set; }
+
+    public static Operand Price(int output = 0) => new() { Kind = IndicatorKind.Price, Output = output };
+    public static Operand Const(double v) => new() { Kind = IndicatorKind.Constant, P1 = v };
+
+    public static Operand Of(IndicatorKind k, double p1 = 0, double p2 = 0, double p3 = 0, int output = 0) =>
+        new() { Kind = k, P1 = p1, P2 = p2, P3 = p3, Output = output };
+
+    /// <summary>Kataloğdaki varsayılan parametrelerle operand oluşturur.</summary>
+    public static Operand WithDefaults(IndicatorKind k)
+    {
+        var info = IndicatorCatalog.Get(k);
+        var o = new Operand { Kind = k };
+        if (info.Params.Length > 0) o.P1 = info.Params[0].Default;
+        if (info.Params.Length > 1) o.P2 = info.Params[1].Default;
+        if (info.Params.Length > 2) o.P3 = info.Params[2].Default;
+        return o;
+    }
+
+    public double GetParam(int index) => index switch { 0 => P1, 1 => P2, _ => P3 };
+
+    public void SetParam(int index, double value)
+    {
+        if (index == 0) P1 = value; else if (index == 1) P2 = value; else P3 = value;
+    }
+
+    public string Key() => string.Create(CultureInfo.InvariantCulture, $"{Kind}|{P1}|{P2}|{P3}|{Output}");
+
+    public string Describe()
+    {
+        var info = IndicatorCatalog.Get(Kind);
+        var inv = CultureInfo.InvariantCulture;
+
+        if (Kind == IndicatorKind.Constant) return P1.ToString("0.####", inv);
+
+        string output = Output >= 0 && Output < info.Outputs.Length ? info.Outputs[Output] : "";
+        if (Kind == IndicatorKind.Price) return $"Fiyat ({output})";
+        if (Kind == IndicatorKind.Volume) return "Hacim";
+
+        string args = string.Join(",", Enumerable.Range(0, info.Params.Length)
+            .Select(i => GetParam(i).ToString("0.##", inv)));
+        return info.Outputs.Length > 1 ? $"{info.Name}({args}) {output}" : $"{info.Name}({args})";
+    }
+}
+
+public class Condition
+{
+    public Operand Left { get; set; } = Operand.Of(IndicatorKind.Ema, 20);
+    public Comparator Op { get; set; } = Comparator.CrossesAbove;
+    public Operand Right { get; set; } = Operand.Of(IndicatorKind.Ema, 50);
+
+    /// <summary>Koşul son kaç mum içinde gerçekleşmiş olabilir (1 = sadece şu anki mum).</summary>
+    public int WithinBars { get; set; } = 1;
+
+    /// <summary>"Eşittir" için yüzde tolerans (0.05 = %0.05).</summary>
+    public double TolerancePct { get; set; } = 0.05;
+
+    public string Describe()
+    {
+        string op = IndicatorCatalog.Comparators.First(x => x.Op == Op).Text;
+        string text = $"{Left.Describe()} {op} {Right.Describe()}";
+        if (Op == Comparator.EqualTo) text += $" (±%{TolerancePct})";
+        if (WithinBars > 1) text += $"  [son {WithinBars} mum içinde]";
+        return text;
+    }
+}
+
+public class RuleGroup
+{
+    /// <summary>true = tüm koşullar (VE), false = herhangi biri (VEYA)</summary>
+    public bool MatchAll { get; set; } = true;
+    public List<Condition> Conditions { get; set; } = new();
+}
+
+public class StrategyDefinition
+{
+    public string Name { get; set; } = "Yeni Strateji";
+    public RuleGroup LongEntry { get; set; } = new();
+    public RuleGroup LongExit { get; set; } = new();
+    public RuleGroup ShortEntry { get; set; } = new();
+    public RuleGroup ShortExit { get; set; } = new();
+}
