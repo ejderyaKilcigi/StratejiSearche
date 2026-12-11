@@ -16,6 +16,10 @@ public class TradeSimulator
     private readonly TimeSpan _barSpan;
     private int _blocked;
     private decimal _liqPrice, _cashAtOpen, _funding, _stop, _tp;
+    private decimal _extreme;
+    private bool _trailing;           // bu pozisyonda iz süren stop var
+    private bool _stopIsTrailing;     // şu anki stop seviyesi iz süren stoptan geliyor
+    private double _lastAtr = double.NaN;
 
     public TradeSimulator(BacktestSettings settings, TimeSpan barSpan)
     {
@@ -36,6 +40,16 @@ public class TradeSimulator
     public decimal Quantity { get; private set; }
     public DateTime EntryTime { get; private set; }
     public decimal StopPrice => _stop;
+    public bool StopIsTrailing => _stopIsTrailing;
+
+    /// <summary>İz süren stop ATR ile çalışıyorsa her mum için ATR dizisi; değilse null.</summary>
+    public static double[]? TrailingAtr(BacktestSettings s, IReadOnlyList<Candle> candles) =>
+        s.Trailing is { Active: true, Mode: TrailingMode.Atr } t
+            ? IndicatorLibrary.Compute(Operand.Of(IndicatorKind.Atr, Math.Max(1, t.AtrPeriod)), candles)
+            : null;
+
+    /// <summary>Son kapanmış mumun ATR değeri (pozisyon açılırken ilk stop mesafesi için).</summary>
+    public void SetAtr(double atr) => _lastAtr = atr;
     public decimal TakeProfitPrice => _tp;
     public decimal LiquidationPrice => _liqPrice;
 
@@ -64,7 +78,8 @@ public class TradeSimulator
     }
 
     /// <summary>Kapanmış mumun yüksek/düşük değerleriyle funding, likidasyon, stop ve hedefi kontrol eder. Kapanış sermayesini döndürür.</summary>
-    public decimal ProcessBar(Candle bar)
+    /// <param name="atr">Bu mumun (kapanışındaki) ATR değeri; iz süren stop ATR modundaysa kullanılır.</param>
+    public decimal ProcessBar(Candle bar, double atr = double.NaN)
     {
         if (Direction != 0 && _s.FundingRatePer8h != 0)
         {
@@ -95,7 +110,7 @@ public class TradeSimulator
                 _blocked = dir;
                 // Fiyat stop'un ötesinde açıldıysa (gap) dolum açılış fiyatından olur
                 decimal stopFill = dir == 1 ? Math.Min(bar.Open, _stop) : Math.Max(bar.Open, _stop);
-                Close(stopFill, bar.OpenTime, "Stop-Loss");
+                Close(stopFill, bar.OpenTime, _stopIsTrailing ? "İz süren stop" : "Stop-Loss");
             }
 
             if (Direction != 0 && _tp > 0)
@@ -110,7 +125,33 @@ public class TradeSimulator
             }
         }
 
+        if (!double.IsNaN(atr)) _lastAtr = atr;
+        if (Direction != 0 && _trailing) UpdateTrailing(bar);
         return Equity(bar.Close);
+    }
+
+    private decimal TrailDistance(decimal reference)
+    {
+        var t = _s.Trailing!;
+        if (t.Mode == TrailingMode.Percent) return reference * (decimal)(t.Value / 100.0);
+        return double.IsFinite(_lastAtr) && _lastAtr > 0 ? (decimal)(_lastAtr * t.Value) : 0;
+    }
+
+    /// <summary>Mum kapanınca en iyi fiyatı güncelleyip stopu yalnızca kâr yönünde ilerletir (sonraki mumdan itibaren geçerli).</summary>
+    private void UpdateTrailing(Candle bar)
+    {
+        if (Direction == 1) _extreme = Math.Max(_extreme, bar.High);
+        else _extreme = Math.Min(_extreme, bar.Low);
+        decimal dist = TrailDistance(_extreme);
+        if (dist <= 0) return;
+        decimal trail = Direction == 1 ? _extreme - dist : _extreme + dist;
+        if (trail <= 0) return;
+        bool better = _stop == 0 || (Direction == 1 ? trail > _stop : trail < _stop);
+        if (better)
+        {
+            _stop = trail;
+            _stopIsTrailing = true;
+        }
     }
 
     /// <summary>Açık pozisyonu verilen fiyattan kapatır (test sonu, oturumu durdurma vb.).</summary>
@@ -135,6 +176,18 @@ public class TradeSimulator
 
         // Stop ve hedef fiyatları pozisyon açılırken bir kez hesaplanır (0 = kapalı)
         _stop = _s.StopLossPct > 0 ? (d == 1 ? fill * (1 - _s.StopLossPct) : fill * (1 + _s.StopLossPct)) : 0;
+        _stopIsTrailing = false;
+        _trailing = _s.Trailing?.AppliesTo(d) == true;
+        _extreme = fill;
+        if (_trailing)
+        {
+            decimal tdist = TrailDistance(fill);
+            if (tdist > 0)
+            {
+                decimal trail = d == 1 ? fill - tdist : fill + tdist;
+                if (trail > 0 && (_stop == 0 || (d == 1 ? trail > _stop : trail < _stop))) { _stop = trail; _stopIsTrailing = true; }
+            }
+        }
         _tp = _s.TakeProfitPct > 0 ? (d == 1 ? fill * (1 + _s.TakeProfitPct) : fill * (1 - _s.TakeProfitPct)) : 0;
     }
 

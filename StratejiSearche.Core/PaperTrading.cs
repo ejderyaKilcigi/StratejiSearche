@@ -54,7 +54,7 @@ public class PaperTradingSession
         BacktestSettings settings, IEnumerable<Candle> history, int maxHistory = 50_000)
     {
         _def = ParameterSweep.Clone(def);
-        _settings = settings.Clone();
+        _settings = settings.ForStrategy(_def);   // stratejinin iz süren stopu dahil
         _span = span;
         Symbol = symbol;
         Interval = interval;
@@ -62,6 +62,8 @@ public class PaperTradingSession
         _candles = history.OrderBy(c => c.OpenTime).ToList();
         _sim = new TradeSimulator(_settings, span);
         if (_candles.Count > 0) _lastPrice = _candles[^1].Close;
+        var atr = TradeSimulator.TrailingAtr(_settings, _candles);
+        if (atr is { Length: > 0 }) _sim.SetAtr(atr[^1]);
     }
 
     public IReadOnlyList<Trade> Trades { get { lock (_lock) return _sim.Trades.ToList(); } }
@@ -105,7 +107,14 @@ public class PaperTradingSession
                 // Kapanmış mum: açılışı kaçırıldıysa (ör. bilgisayar uykudaydı) şimdi uygula, sonra mum içini işle
                 ExecuteOpen(bar, events);
                 int tradesBefore = _sim.Trades.Count;
-                _sim.ProcessBar(bar);
+                double barAtr = double.NaN;
+                if (_settings.Trailing is { Active: true, Mode: TrailingMode.Atr })
+                {
+                    var withBar = new List<Candle>(_candles) { bar };
+                    var atrArr = TradeSimulator.TrailingAtr(_settings, withBar);
+                    if (atrArr != null) barAtr = atrArr[^1];
+                }
+                _sim.ProcessBar(bar, barAtr);
                 ReportNewTrades(tradesBefore, events);
 
                 _candles.Add(bar);

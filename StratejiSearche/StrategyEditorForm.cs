@@ -13,12 +13,14 @@ public class OperandEditor : GroupBox
     private readonly ComboBox _output = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 60, Width = 270 };
     private readonly Label[] _labels = new Label[3];
     private readonly NumericUpDown[] _nums = new NumericUpDown[3];
+    private readonly Label _tfLabel = new() { Left = 12, Top = 197, Width = 120, Height = 23, Text = "Zaman dilimi" };
+    private readonly ComboBox _tf = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 135, Top = 193, Width = 147 };
     private bool _loading;
 
     public OperandEditor(string title)
     {
         Text = title;
-        Size = new Size(295, 205);
+        Size = new Size(295, 235);
 
         foreach (var info in IndicatorCatalog.All) _kind.Items.Add(info.Name);
         Controls.Add(_kind);
@@ -32,6 +34,14 @@ public class OperandEditor : GroupBox
             Controls.Add(_nums[i]);
         }
 
+        foreach (var tf in MultiTimeframe.Names) _tf.Items.Add(MultiTimeframe.DisplayName(tf));
+        _tf.SelectedIndex = 0;
+        Controls.Add(_tfLabel);
+        Controls.Add(_tf);
+        new ToolTip().SetToolTip(_tf,
+            "Göstergeyi daha büyük bir zaman diliminde hesapla (ör. 1s grafikte 4s EMA ile trend filtresi).\n" +
+            "Yalnızca kapanmış büyük mumlar kullanılır, ileriye bakılmaz. Grafikten küçük ya da eşit seçilirse grafiğin zaman dilimi kullanılır.");
+
         _kind.SelectedIndexChanged += (_, _) => { if (!_loading) RefreshFields(null); };
         Value = Operand.Of(IndicatorKind.Price);
     }
@@ -44,6 +54,7 @@ public class OperandEditor : GroupBox
             var info = IndicatorCatalog.All[_kind.SelectedIndex];
             var o = new Operand { Kind = info.Kind, Output = Math.Max(0, _output.SelectedIndex) };
             for (int i = 0; i < info.Params.Length; i++) o.SetParam(i, (double)_nums[i].Value);
+            if (info.Kind != IndicatorKind.Constant && _tf.SelectedIndex > 0) o.Timeframe = MultiTimeframe.Names[_tf.SelectedIndex];
             return o;
         }
         set
@@ -51,6 +62,8 @@ public class OperandEditor : GroupBox
             _loading = true;
             _kind.SelectedIndex = Array.FindIndex(IndicatorCatalog.All, x => x.Kind == value.Kind);
             RefreshFields(value);
+            int tfi = Array.IndexOf(MultiTimeframe.Names, value.Timeframe ?? "");
+            _tf.SelectedIndex = tfi > 0 ? tfi : 0;
             _loading = false;
         }
     }
@@ -64,6 +77,7 @@ public class OperandEditor : GroupBox
         _output.SelectedIndex = source != null && source.Output >= 0 && source.Output < info.Outputs.Length
             ? source.Output : 0;
         _output.Visible = info.Outputs.Length > 1;
+        _tf.Visible = _tfLabel.Visible = info.Kind != IndicatorKind.Constant;
 
         for (int i = 0; i < 3; i++)
         {
@@ -181,7 +195,7 @@ public class ConditionDialog : Form
     private readonly OperandEditor _left = new("Sol taraf");
     private readonly OperandEditor _right = new("Sağ taraf");
     private readonly ComboBox _op = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 312, Top = 95, Width = 220 };
-    private readonly NumericUpDown _within = new() { Minimum = 1, Maximum = 500, Left = 480, Top = 232, Width = 80 };
+    private readonly NumericUpDown _within = new() { Minimum = 1, Maximum = 500, Left = 480, Top = 272, Width = 80 };
     private readonly NumericUpDown _tol = new()
     {
         Minimum = 0,
@@ -189,7 +203,7 @@ public class ConditionDialog : Form
         DecimalPlaces = 3,
         Increment = 0.01m,
         Left = 480,
-        Top = 270,
+        Top = 310,
         Width = 80
     };
 
@@ -204,7 +218,7 @@ public class ConditionDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(850, 400);
+        ClientSize = new Size(850, 440);
         Result = c;
 
         _left.Location = new Point(10, 10);
@@ -212,8 +226,8 @@ public class ConditionDialog : Form
 
         foreach (var (_, text) in IndicatorCatalog.Comparators) _op.Items.Add(text);
 
-        var btnOk = new Button { Text = "Tamam", Left = 640, Top = 350, Width = 90, Height = 34, DialogResult = DialogResult.OK };
-        var btnCancel = new Button { Text = "İptal", Left = 745, Top = 350, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
+        var btnOk = new Button { Text = "Tamam", Left = 640, Top = 390, Width = 90, Height = 34, DialogResult = DialogResult.OK };
+        var btnCancel = new Button { Text = "İptal", Left = 745, Top = 390, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
         AcceptButton = btnOk;
         CancelButton = btnCancel;
 
@@ -222,9 +236,9 @@ public class ConditionDialog : Form
         Controls.Add(Lbl("Karşılaştırma", 312, 70));
         Controls.Add(_op);
 
-        Controls.Add(Lbl("Koşul son kaç mum içinde gerçekleşmiş olabilir:", 12, 236));
+        Controls.Add(Lbl("Koşul son kaç mum içinde gerçekleşmiş olabilir:", 12, 276));
         Controls.Add(_within);
-        Controls.Add(Lbl("Eşitlik toleransı (%):", 12, 274));
+        Controls.Add(Lbl("Eşitlik toleransı (%):", 12, 314));
         Controls.Add(_tol);
 
         Controls.Add(new Label
@@ -232,7 +246,7 @@ public class ConditionDialog : Form
             Text = "1 = sadece son kapanan mum. İki kesişimin aynı mumda olması nadirdir; " +
                    "birden fazla koşulu birleştirirken 2-5 gibi bir değer kullanabilirsin.",
             Left = 12,
-            Top = 308,
+            Top = 348,
             Width = 610,
             Height = 60
         });
@@ -268,6 +282,7 @@ public class StrategyEditorForm : Form
     private readonly TextBox _name = new() { Width = 320 };
     private readonly Panel _right = new() { Dock = DockStyle.Fill };
     private readonly RuleGroupPanel _longEntry, _longExit, _shortEntry, _shortExit;
+    private readonly TrailingStopPanel _trailing = new();
     private readonly List<StrategyDefinition> _strategies;
     private StrategyDefinition? _current;
     private string? _loadedName;
@@ -310,7 +325,7 @@ public class StrategyEditorForm : Form
             Dock = DockStyle.Bottom,
             Height = 50,
             Padding = new Padding(6, 6, 6, 0),
-            Text = "Stop-loss, take-profit, kaldıraç ve komisyon ana ekrandan ayarlanır. Koşullardaki her değişiklik otomatik kaydedilir; " +
+            Text = "Sabit stop-loss, take-profit, kaldıraç ve komisyon ana ekrandan ayarlanır; iz süren stop stratejiye kaydedilir. Her değişiklik otomatik kaydedilir; " +
                    "strateji adını değiştirdiysen 'Adı Kaydet'e bas."
         };
 
@@ -321,7 +336,9 @@ public class StrategyEditorForm : Form
         topBar.Controls.Add(_name);
         topBar.Controls.Add(btnSave);
 
+        _trailing.Changed += (_, _) => { if (_current != null) StrategyStore.Save(_current); };
         _right.Controls.Add(tabs);
+        _right.Controls.Add(_trailing);
         _right.Controls.Add(bottomHelp);
         _right.Controls.Add(topBar);
 
@@ -381,6 +398,8 @@ public class StrategyEditorForm : Form
         _longExit.Bind(_current.LongExit);
         _shortEntry.Bind(_current.ShortEntry);
         _shortExit.Bind(_current.ShortExit);
+        _current.Trailing ??= new TrailingStopConfig();
+        _trailing.Bind(_current.Trailing);
     }
 
     private void PersistName()
@@ -461,4 +480,76 @@ internal static class EditorUi
         Padding = new Padding(6, 2, 6, 2),
         Margin = new Padding(3)
     };
+}
+
+/// <summary>Stratejinin iz süren stop ayarı (çıkış koşullarına ek; hangisi önce gelirse).</summary>
+public class TrailingStopPanel : FlowLayoutPanel
+{
+    private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+    private readonly NumericUpDown _value = new() { Minimum = 0.1m, Maximum = 50, DecimalPlaces = 2, Increment = 0.5m, Width = 70 };
+    private readonly Label _valueLabel = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
+    private readonly Label _atrLabel = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0), Text = "ATR periyodu:" };
+    private readonly NumericUpDown _atr = new() { Minimum = 1, Maximum = 500, Value = 14, Width = 60 };
+    private readonly CheckBox _long = new() { Text = "Long", AutoSize = true, Margin = new Padding(10, 6, 3, 0) };
+    private readonly CheckBox _short = new() { Text = "Short", AutoSize = true, Margin = new Padding(3, 6, 3, 0) };
+    private TrailingStopConfig? _cfg;
+    private bool _binding;
+
+    public event EventHandler? Changed;
+
+    public TrailingStopPanel()
+    {
+        Dock = DockStyle.Bottom;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        WrapContents = true;
+        Padding = new Padding(4, 6, 4, 2);
+        _mode.Items.AddRange(new object[] { "Yok", "Yüzde (%)", "ATR × çarpan" });
+        var title = new Label { Text = "Çıkış — iz süren stop:", AutoSize = true, Margin = new Padding(3, 7, 6, 0), Font = new Font(Font, FontStyle.Bold) };
+        Controls.AddRange(new Control[] { title, _mode, _valueLabel, _value, _atrLabel, _atr, _long, _short });
+        var tip = new ToolTip();
+        tip.SetToolTip(_mode,
+            "Pozisyon açıldıktan sonra stop, görülen en iyi fiyatın (long'da en yüksek, short'ta en düşük) belirli mesafe gerisinde durur " +
+            "ve yalnızca kâr yönünde ilerler. Fiyat stopa değince pozisyon kapanır. Çıkış koşullarıyla birlikte çalışır: hangisi önce gelirse.");
+
+        _mode.SelectedIndexChanged += (_, _) => { UpdateVisibility(); Push(); };
+        _value.ValueChanged += (_, _) => Push();
+        _atr.ValueChanged += (_, _) => Push();
+        _long.CheckedChanged += (_, _) => Push();
+        _short.CheckedChanged += (_, _) => Push();
+        _mode.SelectedIndex = 0;
+    }
+
+    public void Bind(TrailingStopConfig cfg)
+    {
+        _binding = true;
+        _cfg = cfg;
+        _mode.SelectedIndex = (int)cfg.Mode;
+        _value.Value = Math.Clamp((decimal)cfg.Value, _value.Minimum, _value.Maximum);
+        _atr.Value = Math.Clamp(cfg.AtrPeriod, 1, 500);
+        _long.Checked = cfg.ForLong;
+        _short.Checked = cfg.ForShort;
+        UpdateVisibility();
+        _binding = false;
+    }
+
+    private void UpdateVisibility()
+    {
+        var m = (TrailingMode)Math.Max(0, _mode.SelectedIndex);
+        bool on = m != TrailingMode.None;
+        _value.Visible = _valueLabel.Visible = _long.Visible = _short.Visible = on;
+        _atr.Visible = _atrLabel.Visible = m == TrailingMode.Atr;
+        _valueLabel.Text = m == TrailingMode.Atr ? "Çarpan:" : "Mesafe %:";
+    }
+
+    private void Push()
+    {
+        if (_binding || _cfg == null) return;
+        _cfg.Mode = (TrailingMode)Math.Max(0, _mode.SelectedIndex);
+        _cfg.Value = (double)_value.Value;
+        _cfg.AtrPeriod = (int)_atr.Value;
+        _cfg.ForLong = _long.Checked;
+        _cfg.ForShort = _short.Checked;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 }

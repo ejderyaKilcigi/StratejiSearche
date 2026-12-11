@@ -68,7 +68,7 @@ public static class MultiCoinScan
 
         var list = candles as List<Candle> ?? candles.ToList();
         var targets = new RuleBasedStrategy(def).GenerateTargets(list);
-        var r = new BacktestEngine().Run(list, targets, settings);
+        var r = new BacktestEngine().Run(list, targets, settings.ForStrategy(def));
         row.Trades = r.Trades.Count;
         row.ReturnPct = Math.Round((double)r.TotalReturnPct, 2);
         row.BuyHoldPct = candles[0].Close == 0 ? 0 : Math.Round((double)(candles[^1].Close / candles[0].Close - 1) * 100, 2);

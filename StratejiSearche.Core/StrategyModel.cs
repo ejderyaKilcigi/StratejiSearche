@@ -82,6 +82,11 @@ public class Operand
     public double P2 { get; set; }
     public double P3 { get; set; }
     public int Output { get; set; }
+    /// <summary>
+    /// Göstergenin hesaplanacağı zaman dilimi (ör. "4h"). Boş ya da grafiğinkinden küçük/eşitse grafiğin zaman dilimi kullanılır.
+    /// Büyük zaman diliminde yalnızca kapanmış mumların değeri kullanılır.
+    /// </summary>
+    public string? Timeframe { get; set; }
 
     public static Operand Price(int output = 0) => new() { Kind = IndicatorKind.Price, Output = output };
     public static Operand Const(double v) => new() { Kind = IndicatorKind.Constant, P1 = v };
@@ -107,9 +112,19 @@ public class Operand
         if (index == 0) P1 = value; else if (index == 1) P2 = value; else P3 = value;
     }
 
-    public string Key() => string.Create(CultureInfo.InvariantCulture, $"{Kind}|{P1}|{P2}|{P3}|{Output}");
+    public string Key() => string.Create(CultureInfo.InvariantCulture, $"{Kind}|{P1}|{P2}|{P3}|{Output}")
+                           + (HasTimeframe ? "|" + Timeframe : "");
 
-    public string Describe()
+    public bool HasTimeframe => !string.IsNullOrWhiteSpace(Timeframe) && Kind != IndicatorKind.Constant;
+
+    /// <summary>Zaman dilimi olmadan kopyası.</summary>
+    public Operand WithoutTimeframe() => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, Output = Output };
+
+    public Operand OnTimeframe(string? tf) => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, Output = Output, Timeframe = tf };
+
+    public string Describe() => HasTimeframe ? $"{DescribeBase()} [{MultiTimeframe.DisplayName(Timeframe!)}]" : DescribeBase();
+
+    private string DescribeBase()
     {
         var info = IndicatorCatalog.Get(Kind);
         var inv = CultureInfo.InvariantCulture;
@@ -162,4 +177,36 @@ public class StrategyDefinition
     public RuleGroup LongExit { get; set; } = new();
     public RuleGroup ShortEntry { get; set; } = new();
     public RuleGroup ShortExit { get; set; } = new();
+    /// <summary>İz süren stop (koşullu çıkışlara ek olarak; hangisi önce gelirse).</summary>
+    public TrailingStopConfig Trailing { get; set; } = new();
+}
+
+public enum TrailingMode { None, Percent, Atr }
+
+/// <summary>
+/// İz süren stop: pozisyon açılınca en iyi fiyattan (long'da en yüksek, short'ta en düşük) belirli mesafe geride durur
+/// ve yalnızca kâr yönünde ilerler. Mesafe yüzde ya da ATR × çarpan olabilir. Mum içinde dokunulunca çalışır.
+/// </summary>
+public class TrailingStopConfig
+{
+    public TrailingMode Mode { get; set; } = TrailingMode.None;
+    /// <summary>Yüzde modunda % mesafe (3 = %3), ATR modunda ATR çarpanı.</summary>
+    public double Value { get; set; } = 3;
+    public int AtrPeriod { get; set; } = 14;
+    public bool ForLong { get; set; } = true;
+    public bool ForShort { get; set; } = true;
+
+    public bool Active => Mode != TrailingMode.None && Value > 0 && (ForLong || ForShort);
+    public bool AppliesTo(int direction) => Active && (direction == 1 ? ForLong : ForShort);
+
+    public TrailingStopConfig Clone() => (TrailingStopConfig)MemberwiseClone();
+
+    public string Describe()
+    {
+        if (!Active) return "Yok";
+        var inv = CultureInfo.CurrentCulture;
+        string dist = Mode == TrailingMode.Percent ? $"%{Value.ToString("0.##", inv)}" : $"ATR({AtrPeriod}) × {Value.ToString("0.##", inv)}";
+        string sides = ForLong && ForShort ? "long ve short" : ForLong ? "yalnızca long" : "yalnızca short";
+        return $"{dist} ({sides})";
+    }
 }

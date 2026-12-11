@@ -3,7 +3,27 @@
 /// <summary>Bir operandın tüm mumlar için değer dizisini hesaplar. Hesaplanamayan (ısınma) yerler NaN olur.</summary>
 public static class IndicatorLibrary
 {
+    /// <summary>
+    /// Operandın değerleri. Operandın zaman dilimi grafiğinkinden büyükse gösterge birleştirilmiş büyük mumlarda hesaplanır
+    /// ve her muma yalnızca o mumun kapanışında kapanmış son büyük mumun değeri verilir.
+    /// </summary>
     public static double[] Compute(Operand o, IReadOnlyList<Candle> c)
+    {
+        if (o.HasTimeframe && c.Count >= 2)
+        {
+            var baseSpan = BacktestEngine.DetectBarSpan(c);
+            if (MultiTimeframe.IsHigher(o.Timeframe, baseSpan))
+            {
+                var span = MultiTimeframe.SpanFor(o.Timeframe!, baseSpan);
+                var htf = MultiTimeframe.Resample(c, span);
+                var values = ComputeBase(o.WithoutTimeframe(), htf);
+                return MultiTimeframe.MapToBase(c, baseSpan, htf, span, values);
+            }
+        }
+        return ComputeBase(o, c);
+    }
+
+    private static double[] ComputeBase(Operand o, IReadOnlyList<Candle> c)
     {
         int n = c.Count;
         int p1 = Math.Max(1, (int)Math.Round(o.P1));

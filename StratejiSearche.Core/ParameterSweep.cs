@@ -17,6 +17,8 @@ public class SweepSlot
     public double Max { get; set; }
     public bool Integer { get; set; }
     public bool IsStopLoss { get; set; }
+    /// <summary>Stratejinin iz süren stop mesafesi (% ya da ATR çarpanı).</summary>
+    public bool IsTrailing { get; set; }
 
     public string Label => Targets.Count > 1
         ? $"{BaseLabel}   [aynı değer {Targets.Count} yerde birlikte değişir]"
@@ -115,6 +117,20 @@ public static class ParameterSweep
                 }
             }
         }
+        if (def.Trailing?.Active == true)
+        {
+            bool pct = def.Trailing.Mode == TrailingMode.Percent;
+            slots.Add(new SweepSlot
+            {
+                BaseLabel = pct ? "İz süren stop: mesafe %" : $"İz süren stop: ATR({def.Trailing.AtrPeriod}) çarpanı",
+                Short = pct ? "İz.stop %" : "İz.stop ATR×",
+                Current = def.Trailing.Value,
+                Min = 0.1,
+                Max = pct ? 50 : 20,
+                Integer = false,
+                IsTrailing = true
+            });
+        }
         return slots;
     }
 
@@ -156,6 +172,11 @@ public static class ParameterSweep
                 s.StopLossPct = (decimal)(v / 100.0);
                 continue;
             }
+            if (slot.IsTrailing)
+            {
+                d.Trailing.Value = v;
+                continue;
+            }
             foreach (var t in slot.Targets)
             {
                 var cond = GroupOf(d, t.Group).Conditions[t.Cond];
@@ -163,6 +184,8 @@ public static class ParameterSweep
                 operand.SetParam(t.Param, v);
             }
         }
+        // stratejinin iz süren stopu backtest ayarlarına taşınır
+        s.Trailing = d.Trailing?.Active == true ? d.Trailing.Clone() : null;
     }
 
     /// <summary>Seçilen değerlerle yeni bir strateji kopyası üretir.</summary>

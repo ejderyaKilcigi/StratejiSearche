@@ -51,10 +51,83 @@ public static class StrategyStore
         return Path.Combine(Folder, name + ".json");
     }
 
-    /// <summary>Klasör boşsa örnek stratejileri oluşturur.</summary>
+    /// <summary>Klasör boşsa örnek stratejileri oluşturur; çoklu zaman dilimi örneğini bir kez ekler.</summary>
     public static void EnsureSamples()
     {
-        if (Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.json").Length > 0) return;
+        EnsureMtfSample();
+        if (Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.json").Length > 1) return;
+        EnsureBasicSamples();
+    }
+
+    public const string MtfSampleName = "Örnek: 4s Trend Filtreli Giriş (MTF)";
+
+    /// <summary>
+    /// Çoklu zaman dilimi örneği: 4 saatlik kapanış 4s EMA 50'nin üstündeyken (yükseliş trendi) küçük zaman diliminde
+    /// RSI 40'ı yukarı kesince long; trend aşağıdayken RSI 60'ı aşağı kesince short. Silinirse tekrar eklenmez.
+    /// </summary>
+    public static StrategyDefinition MtfSample()
+    {
+        var price4h = Operand.Price().OnTimeframe("4h");
+        var ema4h = Operand.Of(IndicatorKind.Ema, 50).OnTimeframe("4h");
+        var rsi = Operand.Of(IndicatorKind.Rsi, 14);
+        return new StrategyDefinition
+        {
+            Name = MtfSampleName,
+            LongEntry = new RuleGroup
+            {
+                MatchAll = true,
+                Conditions =
+                {
+                    new Condition { Left = price4h, Op = Comparator.Above, Right = ema4h },
+                    new Condition { Left = rsi, Op = Comparator.CrossesAbove, Right = Operand.Const(40) },
+                }
+            },
+            LongExit = new RuleGroup
+            {
+                MatchAll = false,
+                Conditions =
+                {
+                    new Condition { Left = price4h, Op = Comparator.Below, Right = ema4h },
+                    new Condition { Left = rsi, Op = Comparator.CrossesBelow, Right = Operand.Const(70) },
+                }
+            },
+            ShortEntry = new RuleGroup
+            {
+                MatchAll = true,
+                Conditions =
+                {
+                    new Condition { Left = price4h, Op = Comparator.Below, Right = ema4h },
+                    new Condition { Left = rsi, Op = Comparator.CrossesBelow, Right = Operand.Const(60) },
+                }
+            },
+            ShortExit = new RuleGroup
+            {
+                MatchAll = false,
+                Conditions =
+                {
+                    new Condition { Left = price4h, Op = Comparator.Above, Right = ema4h },
+                    new Condition { Left = rsi, Op = Comparator.CrossesAbove, Right = Operand.Const(30) },
+                }
+            },
+        };
+    }
+
+    private static void EnsureMtfSample()
+    {
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            string marker = Path.Combine(Folder, ".mtf-sample-added");
+            if (File.Exists(marker)) return;
+            if (!File.Exists(PathFor(MtfSampleName))) Save(MtfSample());
+            File.WriteAllText(marker, DateTime.UtcNow.ToString("o"));
+        }
+        catch { /* örnek eklenemezse önemli değil */ }
+    }
+
+    private static void EnsureBasicSamples()
+    {
+        if (Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.json").Any(f => !f.EndsWith(PathFor(MtfSampleName)[(Folder.Length + 1)..]))) return;
 
         var ema20 = Operand.Of(IndicatorKind.Ema, 20);
         var ema50 = Operand.Of(IndicatorKind.Ema, 50);

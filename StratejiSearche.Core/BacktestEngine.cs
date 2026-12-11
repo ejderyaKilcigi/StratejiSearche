@@ -19,7 +19,23 @@ public class BacktestSettings
     /// </summary>
     public decimal FundingRatePer8h { get; set; } = 0.0001m;
 
-    public BacktestSettings Clone() => (BacktestSettings)MemberwiseClone();
+    /// <summary>Stratejiden gelen iz süren stop (yoksa null).</summary>
+    public TrailingStopConfig? Trailing { get; set; }
+
+    public BacktestSettings Clone()
+    {
+        var c = (BacktestSettings)MemberwiseClone();
+        c.Trailing = Trailing?.Clone();
+        return c;
+    }
+
+    /// <summary>Ayarların, stratejinin iz süren stopunu içeren kopyası.</summary>
+    public BacktestSettings ForStrategy(StrategyDefinition def)
+    {
+        var c = Clone();
+        c.Trailing = def.Trailing?.Active == true ? def.Trailing.Clone() : null;
+        return c;
+    }
 }
 
 public record Trade(
@@ -70,6 +86,8 @@ public class BacktestEngine
     {
         var sim = new TradeSimulator(s, DetectBarSpan(c));
         var equity = new List<decimal>(c.Count) { sim.Cash };
+        var atr = TradeSimulator.TrailingAtr(s, c);
+        if (atr != null) sim.SetAtr(atr[0]);
 
         for (int i = 1; i < c.Count; i++)
         {
@@ -81,7 +99,7 @@ public class BacktestEngine
             }
 
             sim.ExecuteAtOpen(targets[i - 1], bar.Open, bar.OpenTime);   // önceki mum kapanışında verilen karar
-            equity.Add(sim.ProcessBar(bar));
+            equity.Add(sim.ProcessBar(bar, atr?[i] ?? double.NaN));
         }
 
         if (sim.Direction != 0)

@@ -8,6 +8,7 @@ public partial class Form1 : Form
     private static readonly Dictionary<string, (TimeSpan Span, double PerYear)> Intervals = new()
     {
         ["15m"] = (TimeSpan.FromMinutes(15), 35040),
+        ["30m"] = (TimeSpan.FromMinutes(30), 17520),
         ["1h"] = (TimeSpan.FromHours(1), 8760),
         ["4h"] = (TimeSpan.FromHours(4), 2190),
         ["1d"] = (TimeSpan.FromDays(1), 365),
@@ -48,8 +49,8 @@ public partial class Form1 : Form
         };
 
         cmbSymbol = Combo(new[] { "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT" }, 100);
-        cmbInterval = Combo(new[] { "15m", "1h", "4h", "1d" }, 60);
-        cmbInterval.SelectedIndex = 1;
+        cmbInterval = Combo(new[] { "15m", "30m", "1h", "4h", "1d" }, 60);
+        cmbInterval.SelectedIndex = 2;
         numDays = Num(7, 2000, 365, 0, 70);
         cmbStrategy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, DisplayMember = "Name" };
         numLev = Num(1, 10, 1, 0, 60);
@@ -213,7 +214,7 @@ public partial class Form1 : Form
 
             IStrategy strategy = new RuleBasedStrategy(def);
 
-            var settings = ReadSettings(perYear);
+            var settings = ReadSettings(perYear).ForStrategy(def);   // stratejinin iz süren stopu dahil
 
             lblStatus.Text = "Backtest çalışıyor...";
             var data = candles;
