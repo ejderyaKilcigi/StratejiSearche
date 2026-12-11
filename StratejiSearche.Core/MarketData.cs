@@ -37,6 +37,14 @@ public class MarketDataService
         return result;
     }
 
+    /// <summary>Borsadaki tüm çiftlerin 24s özeti (çoklu coin taraması için en hacimli coinleri seçmeye yarar).</summary>
+    public async Task<List<MarketTicker>> GetAllTickersAsync(CancellationToken ct = default)
+    {
+        using var resp = await Http.GetAsync("/api/v3/ticker/24hr", ct);
+        resp.EnsureSuccessStatusCode();
+        return ParseTickers(await resp.Content.ReadAsStringAsync(ct));
+    }
+
     /// <summary>Tek sembolün 24s özeti; sembol yoksa null.</summary>
     public async Task<MarketTicker?> GetTickerAsync(string symbol, CancellationToken ct = default)
     {

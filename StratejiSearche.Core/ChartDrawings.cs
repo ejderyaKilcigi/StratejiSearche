@@ -216,3 +216,44 @@ public static class DrawingGeometry
         return Math.Sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
     }
 }
+
+/// <summary>
+/// Kullanıcının yazdığı fiyatları okur ve giriş kutuları için yazar. "40.016,21", "40016,21", "40,016.21" ve "40016.21"
+/// hepsi aynı sayı olarak okunur: iki ayırıcı varsa sondaki ondalıktır; tek ayırıcı birden çok kez geçiyorsa binlik ayırıcıdır.
+/// </summary>
+public static class PriceText
+{
+    public static bool TryParse(string? text, out double value, CultureInfo? culture = null)
+    {
+        value = 0;
+        culture ??= CultureInfo.CurrentCulture;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        string s = new string(text.Where(ch => !char.IsWhiteSpace(ch) && ch != ' ' && ch != '\'').ToArray());
+        int lastDot = s.LastIndexOf('.'), lastComma = s.LastIndexOf(',');
+        char? dec = null;
+        if (lastDot >= 0 && lastComma >= 0) dec = lastDot > lastComma ? '.' : ',';
+        else if (lastDot >= 0 || lastComma >= 0)
+        {
+            char sep = lastDot >= 0 ? '.' : ',';
+            int count = s.Count(ch => ch == sep);
+            int digitsAfter = s.Length - s.LastIndexOf(sep) - 1;
+            string group = culture.NumberFormat.NumberGroupSeparator;
+            if (count > 1) dec = null;                                            // 1.234.567
+            else if (digitsAfter == 3 && group == sep.ToString() && s.IndexOf(sep) > 0) dec = null;   // tr-TR'de 40.016 = 40016
+            else dec = sep;
+        }
+        char thousands = dec == '.' ? ',' : '.';
+        if (dec == null) s = s.Replace(".", "").Replace(",", "");
+        else s = s.Replace(thousands.ToString(), "").Replace(dec.Value, '.');
+        return double.TryParse(s, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent,
+            CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
+    }
+
+    /// <summary>Giriş kutusu için: binlik ayırıcı yok, ondalık ayırıcı bilgisayarın ayarındaki gibi.</summary>
+    public static string Format(double v, CultureInfo? culture = null)
+    {
+        double a = Math.Abs(v);
+        string fmt = a >= 1000 ? "0.##" : a >= 1 ? "0.####" : a >= 0.01 ? "0.######" : "0.##########";
+        return v.ToString(fmt, culture ?? CultureInfo.CurrentCulture);
+    }
+}

@@ -1,6 +1,8 @@
 ﻿using System.Text.Json;
 using StratejiSearche.Core;
 
+using static StratejiSearche.EditorUi;
+
 namespace StratejiSearche;
 
 // ===================================================================== Operand düzenleyici
@@ -101,10 +103,10 @@ public class RuleGroupPanel : Panel
         _mode.Items.Add("Koşullardan biri yeterli (VEYA)");
         _mode.SelectedIndex = 0;
 
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, Padding = new Padding(4) };
-        var btnAdd = new Button { Text = "Koşul Ekle", Width = 110, Height = 32 };
-        var btnEdit = new Button { Text = "Düzenle", Width = 110, Height = 32 };
-        var btnDel = new Button { Text = "Sil", Width = 110, Height = 32 };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(4) };
+        var btnAdd = FitButton("Koşul Ekle", 110);
+        var btnEdit = FitButton("Düzenle", 110);
+        var btnDel = FitButton("Sil", 110);
         buttons.Controls.Add(btnAdd);
         buttons.Controls.Add(btnEdit);
         buttons.Controls.Add(btnDel);
@@ -312,8 +314,8 @@ public class StrategyEditorForm : Form
                    "strateji adını değiştirdiysen 'Adı Kaydet'e bas."
         };
 
-        var topBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(6, 8, 0, 0) };
-        var btnSave = new Button { Text = "Adı Kaydet", Width = 110, Height = 28 };
+        var topBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(6, 8, 0, 4) };
+        var btnSave = FitButton("Adı Kaydet", 110);
         btnSave.Click += (_, _) => PersistName();
         topBar.Controls.Add(new Label { Text = "Strateji adı:", AutoSize = true, Margin = new Padding(3, 6, 3, 0) });
         topBar.Controls.Add(_name);
@@ -325,10 +327,10 @@ public class StrategyEditorForm : Form
 
         // --- Sol taraf
         var left = new Panel { Dock = DockStyle.Left, Width = 270, Padding = new Padding(6) };
-        var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46 };
-        var btnNew = new Button { Text = "Yeni", Width = 78, Height = 32 };
-        var btnCopy = new Button { Text = "Kopyala", Width = 78, Height = 32 };
-        var btnDelete = new Button { Text = "Sil", Width = 78, Height = 32 };
+        var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true };
+        var btnNew = FitButton("Yeni", 70);
+        var btnCopy = FitButton("Kopyala", 70);
+        var btnDelete = FitButton("Sil", 70);
         leftButtons.Controls.Add(btnNew);
         leftButtons.Controls.Add(btnCopy);
         leftButtons.Controls.Add(btnDelete);
@@ -446,4 +448,17 @@ public class StrategyEditorForm : Form
             name = $"{baseName} {n}";
         return name;
     }
+}
+/// <summary>Yazıya göre büyüyen düğme: yüksek DPI ya da büyük yazı tipinde metin kesilmez, düğme kaybolmaz.</summary>
+internal static class EditorUi
+{
+    public static Button FitButton(string text, int minWidth) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        MinimumSize = new Size(minWidth, 30),
+        Padding = new Padding(6, 2, 6, 2),
+        Margin = new Padding(3)
+    };
 }

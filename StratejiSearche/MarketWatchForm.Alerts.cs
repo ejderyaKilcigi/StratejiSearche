@@ -592,7 +592,7 @@ internal sealed class AlertEditForm : Form
         _interval.SelectedItem = a.Interval;
         _kind.SelectedIndex = (int)a.Kind;
         _op.SelectedIndex = Math.Max(0, Array.FindIndex(PriceOps, x => x.Op == a.Op));
-        _level.Text = a.Level.ToString("0.########", CultureInfo.CurrentCulture);
+        _level.Text = PriceText.Format(a.Level);
         _movePct.Value = Math.Clamp((decimal)a.MovePct, _movePct.Minimum, _movePct.Maximum);
         _lookback.Value = Math.Clamp(a.LookbackBars, 1, 500);
         _condition = a.Condition ?? new Condition
@@ -643,8 +643,7 @@ internal sealed class AlertEditForm : Form
         {
             case AlertKind.Price:
                 string txt = _level.Text.Trim();
-                if (!double.TryParse(txt, NumberStyles.Float, CultureInfo.CurrentCulture, out double lv) &&
-                    !double.TryParse(txt, NumberStyles.Float, CultureInfo.InvariantCulture, out lv) || lv <= 0)
+                if (!PriceText.TryParse(txt, out double lv) || lv <= 0)
                 { error = "Geçerli bir fiyat seviyesi gir."; return false; }
                 r.Level = lv;
                 r.Op = PriceOps[Math.Max(0, _op.SelectedIndex)].Op;

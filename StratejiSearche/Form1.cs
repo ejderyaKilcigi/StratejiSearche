@@ -87,9 +87,14 @@ public partial class Form1 : Form
         AddField(top, " ", btnMarket);
         AddField(top, " ", chkDark);
 
-        var summaryPanel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 6, 10, 6) };
+        // Özet ve durum satırları alt alta dizilir; özet birden çok satır olduğunda durum yazısının üstüne binmez
+        var summaryPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10, 6, 10, 6)
+        };
         lblSummary = new Label { AutoSize = true, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Text = "Strateji seçip 'Testi Çalıştır'a bas." };
-        lblStatus = new Label { AutoSize = true, Dock = DockStyle.Bottom, ForeColor = Theme.Muted };
+        lblStatus = new Label { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(3, 2, 3, 0) };
         summaryPanel.Controls.Add(lblSummary);
         summaryPanel.Controls.Add(lblStatus);
 
@@ -117,6 +122,8 @@ public partial class Form1 : Form
         tabs.TabPages.Add(tabTrades);
         tabs.TabPages.Add(BuildSweepTab());
         tabs.TabPages.Add(BuildWalkForwardTab());
+        tabs.TabPages.Add(BuildMultiCoinTab());
+        tabs.TabPages.Add(BuildBotsTab());
         tabs.TabPages.Add(BuildStressTab());
         tabs.TabPages.Add(BuildPaperTab());
 
