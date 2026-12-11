@@ -74,6 +74,107 @@ public class ChartIndicator
     public float Width { get; set; } = 1.6f;
     /// <summary>Çizilen her çıktının rengi, "#RRGGBB". Eksikse varsayılan renk kullanılır.</summary>
     public List<string> Colors { get; set; } = new();
+    /// <summary>Her çizginin kalınlığı. Eksikse <see cref="Width"/> kullanılır.</summary>
+    public List<float> Widths { get; set; } = new();
+    /// <summary>Her çizginin opaklığı (yüzde, 0-100). Eksikse 100.</summary>
+    public List<int> Opacities { get; set; } = new();
+
+    public float WidthOf(int output) => output < Widths.Count && Widths[output] > 0 ? Widths[output] : Width;
+    public int OpacityOf(int output) => output < Opacities.Count ? Math.Clamp(Opacities[output], 0, 100) : 100;
+
+    /// <summary>Boyanan alanlar. Eski kayıtlarda yoksa (null) göstergenin varsayılanı kullanılır.</summary>
+    public List<AreaFill>? Fills { get; set; }
+
+    /// <summary>Göstergenin varsayılan alan boyamaları (Ichimoku bulutu gibi).</summary>
+    public static List<AreaFill> DefaultFills(IndicatorKind kind) => kind switch
+    {
+        IndicatorKind.Ichimoku => new() { new AreaFill { From = 2, To = 3, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 25 } },
+        _ => new()
+    };
+}
+
+/// <summary>
+/// Göstergenin iki çizgisi arasını ya da bir çizgi ile sabit seviye arasını boyar.
+/// From çizgisi To'nun üstündeyken UpColor, altındayken DownColor kullanılır.
+/// </summary>
+public class AreaFill
+{
+    /// <summary>Göstergenin çizilen çıktılarından birinin sırası (0 = ilk çizgi).</summary>
+    public int From { get; set; }
+    /// <summary>Diğer çizginin sırası; -1 ise <see cref="Level"/> seviyesi kullanılır.</summary>
+    public int To { get; set; } = -1;
+    public double Level { get; set; }
+    public string UpColor { get; set; } = "#26A69A";
+    public string DownColor { get; set; } = "#EF5350";
+    /// <summary>Opaklık yüzdesi: 0 tamamen şeffaf, 100 tamamen dolu.</summary>
+    public int Opacity { get; set; } = 20;
+
+    public AreaFill Copy() => (AreaFill)MemberwiseClone();
+}
+
+/// <summary>Alan boyamasının çokgenlerini hesaplar (çizgilerin kesiştiği yerde renk değişir).</summary>
+public static class AreaFillGeometry
+{
+    public record Piece(bool Up, double[] X, double[] Y);
+
+    /// <summary>
+    /// a ve b dizileri arasındaki alanı, a'nın b'nin üstünde/altında olduğu kesintisiz parçalara böler.
+    /// Her parça kapalı bir çokgendir: önce a boyunca ileri, sonra b boyunca geri. NaN olan yerlerde alan kesilir.
+    /// </summary>
+    public static List<Piece> Build(double[] x, double[] a, double[] b)
+    {
+        var pieces = new List<Piece>();
+        int n = Math.Min(x.Length, Math.Min(a.Length, b.Length));
+        var px = new List<double>(); var pa = new List<double>(); var pb = new List<double>();
+        bool up = true;
+
+        void Flush()
+        {
+            if (px.Count >= 2)
+            {
+                var xs = new double[px.Count * 2];
+                var ys = new double[px.Count * 2];
+                for (int k = 0; k < px.Count; k++)
+                {
+                    xs[k] = px[k]; ys[k] = pa[k];
+                    xs[px.Count * 2 - 1 - k] = px[k]; ys[px.Count * 2 - 1 - k] = pb[k];
+                }
+                pieces.Add(new Piece(up, xs, ys));
+            }
+            px.Clear(); pa.Clear(); pb.Clear();
+        }
+
+        bool Valid(int i) => double.IsFinite(a[i]) && double.IsFinite(b[i]) && double.IsFinite(x[i]);
+
+        for (int i = 0; i < n; i++)
+        {
+            if (!Valid(i)) { Flush(); continue; }
+            double d = a[i] - b[i];
+            if (px.Count == 0)
+            {
+                up = d >= 0;
+            }
+            else
+            {
+                bool nowUp = d > 0 || (d == 0 && up);
+                if (nowUp != up)
+                {
+                    // kesişme noktası: iki parça da bu noktada biter / başlar
+                    double prevD = pa[^1] - pb[^1];
+                    double t = prevD / (prevD - d);
+                    double cx = px[^1] + t * (x[i] - px[^1]);
+                    double cy = pa[^1] + t * (a[i] - pa[^1]);
+                    px.Add(cx); pa.Add(cy); pb.Add(cy);
+                    Flush();
+                    up = nowUp;
+                    px.Add(cx); pa.Add(cy); pb.Add(cy);
+                }
+            }
+            px.Add(x[i]); pa.Add(a[i]); pb.Add(b[i]);
+        }
+        Flush();
+        return pieces;
+    }
 }
 
 /// <summary>Piyasa takibi penceresinin kaydedilen ayarları.</summary>
@@ -96,6 +197,16 @@ public class MarketWatchSettings
     public int VisibleBars { get; set; } = 200;
     /// <summary>Grafikteki göstergeler (sıra, görünürlük, renk ve kalınlık ile).</summary>
     public List<ChartIndicator> ChartIndicators { get; set; } = new();
+    /// <summary>İzleme listesi sütunlarının sırası (sütun adlarıyla: sym, last, chg, pct).</summary>
+    public List<string>? ColumnOrder { get; set; }
+    /// <summary>İzleme listesi sütun genişlikleri (doldurma oranı, sütun adına göre).</summary>
+    public Dictionary<string, float>? ColumnWeights { get; set; }
+    /// <summary>Sağdaki izleme listesi panelinin genişliği (piksel).</summary>
+    public int ListPanelWidth { get; set; } = 380;
+    /// <summary>Sembole göre kaydedilen grafik çizimleri.</summary>
+    public Dictionary<string, List<ChartDrawing>> Drawings { get; set; } = new();
+    /// <summary>Yeni çizimlerin rengi.</summary>
+    public string DrawingColor { get; set; } = "#2962FF";
 
     /// <summary>Eski sürümün kaydı (sadece okuma, ilk açılışta ChartIndicators'a taşınır).</summary>
     public List<Operand>? Indicators { get; set; }
@@ -125,6 +236,7 @@ public class MarketWatchSettings
                 var s = JsonSerializer.Deserialize<MarketWatchSettings>(File.ReadAllText(FilePath), Options) ?? new();
                 if (s.ChartIndicators.Count == 0 && s.Indicators is { Count: > 0 })
                     s.ChartIndicators = s.Indicators.Select(o => new ChartIndicator { Op = o }).ToList();
+                foreach (var ci in s.ChartIndicators) ci.Fills ??= ChartIndicator.DefaultFills(ci.Op.Kind);
                 s.Indicators = null;
                 return s;
             }

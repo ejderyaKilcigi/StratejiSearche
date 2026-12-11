@@ -10,7 +10,7 @@ namespace StratejiSearche;
 /// sağda gruplu izleme listesi (son fiyat, 24s değişim) ve seçili sembolün özeti.
 /// Sadece herkese açık Binance verisi okunur; emir gönderilmez.
 /// </summary>
-public class MarketWatchForm : Form
+public partial class MarketWatchForm : Form
 {
     private static MarketWatchForm? _instance;
 
@@ -82,11 +82,13 @@ public class MarketWatchForm : Form
 
     public MarketWatchForm()
     {
+        _instance = this;
         Text = "Piyasa Takibi";
         Font = new Font("Segoe UI", 9F);
         Size = new Size(1500, 900);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1000, 600);
+        WindowState = FormWindowState.Maximized;   // tam ekran açılır
 
         BuildLayout();
         Theme.Attach(this);
@@ -96,6 +98,7 @@ public class MarketWatchForm : Form
         _numBars.Value = Math.Clamp(_settings.VisibleBars, (int)_numBars.Minimum, (int)_numBars.Maximum);
         RebuildWatchlist();
         HighlightInterval();
+        UpdateToolButtons();
 
         _chartTimer.Tick += async (_, _) => await PollChartAsync();
         _tickerTimer.Tick += async (_, _) => await PollTickersAsync();
@@ -108,6 +111,11 @@ public class MarketWatchForm : Form
             _chartTimer.Start();
             _tickerTimer.Start();
             _syncTimer.Start();
+        };
+        FormClosing += (_, e) =>
+        {
+            // ana pencere kapanıyor: açık laboratuvar da (paper trading dahil) düzgünce kapatılır
+            if (!e.Cancel) Form1.CloseForExit();
         };
         FormClosed += (_, _) =>
         {
@@ -126,6 +134,10 @@ public class MarketWatchForm : Form
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Padding = new Padding(6, 6, 6, 4) };
         var btnGo = AutoButton("Aç");
         var btnInd = AutoButton("Göstergeler...");
+        var btnLab = AutoButton("🧪 Strateji Laboratuvarı");
+        btnLab.Margin = new Padding(12, 3, 3, 3);
+        btnLab.Click += (_, _) => Form1.ShowSingle();
+        new ToolTip().SetToolTip(btnLab, "Backtest, parametre taraması, stres testi ve paper trading");
         btnInd.Margin = new Padding(12, 3, 3, 3);
         top.Controls.Add(_txtSymbol);
         top.Controls.Add(btnGo);
@@ -143,6 +155,7 @@ public class MarketWatchForm : Form
         top.Controls.Add(new Label { Text = "Gösterilen mum:", AutoSize = true, Margin = new Padding(12, 8, 3, 0) });
         top.Controls.Add(_numBars);
         top.Controls.Add(_chkFollow);
+        top.Controls.Add(btnLab);
         top.Controls.Add(_lblStatus);
 
         _txtSymbol.Margin = new Padding(3, 5, 3, 3);
@@ -162,7 +175,9 @@ public class MarketWatchForm : Form
         _chartLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _chartLayout.Controls.Add(_plot, 0, 0);
         var chartHost = new Panel { Dock = DockStyle.Fill };
+        BuildDrawBar();
         chartHost.Controls.Add(_chartLayout);
+        chartHost.Controls.Add(_drawBar);
         chartHost.Controls.Add(_lblHeader);
 
         // ---- sağ panel: izleme listesi + detay
@@ -185,6 +200,35 @@ public class MarketWatchForm : Form
         _grid.Columns[0].FillWeight = 34;
         for (int i = 1; i < 4; i++) _grid.Columns[i].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
         foreach (DataGridViewColumn c in _grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
+        // sütunlar başlıktan sürüklenerek yer değiştirebilir; sıra kaydedilir
+        _grid.AllowUserToOrderColumns = true;
+        ApplyColumnOrder();
+        // sütun genişlikleri (doldurma oranları) kaydedilir; pencere kapanınca diske yazılır
+        foreach (DataGridViewColumn c in _grid.Columns)
+            if (_settings.ColumnWeights != null && _settings.ColumnWeights.TryGetValue(c.Name, out var w) && w > 0) c.FillWeight = w;
+        _grid.ColumnWidthChanged += (_, _) =>
+        {
+            if (_applyingOrder) return;
+            _settings.ColumnWeights = _grid.Columns.Cast<DataGridViewColumn>().ToDictionary(c => c.Name, c => c.FillWeight);
+        };
+        _grid.ColumnDisplayIndexChanged += (_, _) =>
+        {
+            if (_applyingOrder) return;
+            _settings.ColumnOrder = _grid.Columns.Cast<DataGridViewColumn>().OrderBy(c => c.DisplayIndex).Select(c => c.Name).ToList();
+            _settings.Save();
+            _grid.Invalidate();
+        };
+        // grup satırları tüm satır boyunca yazılır (sütun sırasından bağımsız)
+        _grid.RowPostPaint += (_, e) =>
+        {
+            if (_grid.Rows[e.RowIndex].Tag is not MarketWatchSettings.Group g) return;
+            var r = e.RowBounds;
+            using var back = new SolidBrush(_grid.Rows[e.RowIndex].Selected ? _grid.DefaultCellStyle.SelectionBackColor : _grid.DefaultCellStyle.BackColor);
+            e.Graphics.FillRectangle(back, r.X, r.Y, r.Width, r.Height - 1);
+            using var f = new Font(_grid.Font, FontStyle.Bold);
+            TextRenderer.DrawText(e.Graphics, "▾ " + g.Name, f, new Rectangle(r.X + 4, r.Y, r.Width - 8, r.Height),
+                Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        };
         _grid.CellClick += async (_, e) =>
         {
             if (e.RowIndex < 0 || _grid.Rows[e.RowIndex].Tag is not string sym) return;
@@ -208,10 +252,12 @@ public class MarketWatchForm : Form
 
         Controls.Add(main);
         Controls.Add(top);
+        main.SplitterMoved += (_, _) => { if (IsHandleCreated && Visible) _settings.ListPanelWidth = main.Width - main.SplitterDistance; };
 
         Load += (_, _) =>
         {
-            main.SplitterDistance = Math.Max(400, main.Width - 380);
+            int listW = _settings.ListPanelWidth is > 150 and < 1500 ? _settings.ListPanelWidth : 380;
+            main.SplitterDistance = Math.Max(400, main.Width - listW);
             right.SplitterDistance = Math.Max(150, right.Height - 210);
         };
     }
@@ -241,6 +287,7 @@ public class MarketWatchForm : Form
     private void OnThemeChanged()
     {
         HighlightInterval();
+        UpdateToolButtons();
         RefreshTickerCells();
         Redraw();
     }
@@ -343,6 +390,13 @@ public class MarketWatchForm : Form
     private void Redraw()
     {
         if (_closed.Count == 0) return;
+        // Kullanıcı grafiği sürüklerken yeniden çizme (görünüm zıplamasın); fare bırakılınca çizilir
+        if (Control.MouseButtons != MouseButtons.None &&
+            _chartLayout.ClientRectangle.Contains(_chartLayout.PointToClient(Control.MousePosition)))
+        {
+            _redrawDeferred = true;
+            return;
+        }
         var candles = new List<Candle>(_closed);
         if (_liveBar != null) candles.Add(_liveBar);
         var span = Span;
@@ -364,6 +418,8 @@ public class MarketWatchForm : Form
         // ---- fiyat
         var pp = _plot.Plot;
         pp.Clear();
+        if (overlay != null)
+            foreach (var f in overlay.Fills) PlotFill(pp, f);   // bulut mumların arkasında kalsın
         pp.Add.Candlestick(candles.Select(c => new ScottPlot.OHLC(
             (double)c.Open, (double)c.High, (double)c.Low, (double)c.Close, c.OpenTime, span)).ToList());
         if (overlay != null)
@@ -382,10 +438,12 @@ public class MarketWatchForm : Form
         lastLine.LabelBackgroundColor = up ? WinColor : LossColor;
         lastLine.LabelFontColor = ScottPlot.Colors.White;
         lastLine.ExcludeFromLegend = true;
+        lastLine.LabelOppositeAxis = true;   // fiyat etiketi sağdaki eksende
+        lastLine.LabelRotation = 0;
+        lastLine.LabelAlignment = ScottPlot.Alignment.MiddleLeft;
 
         pp.Axes.DateTimeTicksBottom();
-        pp.YLabel("Fiyat");
-        LockLeftAxis(pp);
+        UseRightAxis(pp, "Fiyat");
         pp.HideLegend();   // göstergeler sol üstteki listede
 
         // ---- alt paneller
@@ -394,11 +452,11 @@ public class MarketWatchForm : Form
             var sp = subs[i];
             var p = _subPlots[i].Plot;
             p.Clear();
+            foreach (var f in sp.Fills) PlotFill(p, f);
             foreach (var s in sp.Lines) PlotSeries(p, s, 1.5f);
             foreach (var h in sp.HLines) PlotHLine(p, h, xs[0], xs[^1]);
             p.Axes.DateTimeTicksBottom();
-            p.YLabel(sp.Title);
-            LockLeftAxis(p);
+            UseRightAxis(p, sp.Title);
             p.HideLegend();
         }
 
@@ -414,9 +472,13 @@ public class MarketWatchForm : Form
         // ---- görünüm
         double barW = span.TotalDays;
         int i0 = Math.Max(0, candles.Count - view);
-        double l = keepL ?? xs[i0] - barW, r = keepR ?? xs[^1] + 5 * barW;
+        double l = keepL ?? xs[i0] - barW, r = keepR ?? xs[^1] + Math.Max(5, _futureBars + 2) * barW;
 
         var all = AllPlots(subs.Count);
+        _plotKeys.Clear();
+        for (int k = 0; k < all.Count; k++) _plotKeys[all[k]] = k == 0 ? "price" : subs[k - 1].Key;
+        RenderDrawings(refresh: false);
+        _fitCandles = candles; _fitXs = xs; _fitOverlay = overlay; _fitSubs = subs;
         Theme.StylePlots(all);
         UpdateLegends(all, panels, legendMap);
         _lastL = new double[all.Count];
@@ -424,7 +486,8 @@ public class MarketWatchForm : Form
         for (int k = 0; k < all.Count; k++)
         {
             var (lo, hi) = k == 0 ? FitPrice(candles, xs, overlay, l, r) : FitPanel(subs[k - 1], l, r);
-            all[k].Plot.Axes.SetLimits(l, r, lo, hi);
+            var ax = all[k].Plot.Axes;
+            ax.SetLimits(l, r, lo, hi, ax.Bottom, ax.Right);
             all[k].Refresh();
             _lastL[k] = l; _lastR[k] = r;
         }
@@ -452,6 +515,7 @@ public class MarketWatchForm : Form
             _chartLayout.RowStyles.Add(new RowStyle(SizeType.Percent, count == 1 ? 40 : 30));
             _chartLayout.Controls.Add(fp, 0, i + 1);
             _subPlots.Add(fp);
+            HookPlot(fp);
         }
         _chartLayout.ResumeLayout(true);
     }
@@ -476,6 +540,24 @@ public class MarketWatchForm : Form
         return Pad(lo, hi);
     }
 
+    // son çizimin verisi: kaydırma / yakınlaştırmada dikey ölçeği görünen aralığa göre yeniden ayarlamak için
+    private List<Candle> _fitCandles = new();
+    private double[] _fitXs = Array.Empty<double>();
+    private ChartPanel? _fitOverlay;
+    private List<ChartPanel> _fitSubs = new();
+
+    private void RefitY(List<ScottPlot.WinForms.FormsPlot> all, double l, double r)
+    {
+        if (_fitCandles.Count == 0) return;
+        for (int k = 0; k < all.Count; k++)
+        {
+            if (k > 0 && k - 1 >= _fitSubs.Count) break;
+            var (lo, hi) = k == 0 ? FitPrice(_fitCandles, _fitXs, _fitOverlay, l, r) : FitPanel(_fitSubs[k - 1], l, r);
+            if (!double.IsFinite(lo) || !double.IsFinite(hi) || hi <= lo) continue;
+            all[k].Plot.Axes.SetLimitsY(lo, hi, all[k].Plot.Axes.Right);
+        }
+    }
+
     private void SyncAxes()
     {
         var all = AllPlots(_subPlots.Count);
@@ -495,9 +577,11 @@ public class MarketWatchForm : Form
         if (_chkFollow.Checked) _chkFollow.Checked = false;   // kullanıcı kaydırdı: canlı takibi bırak
         for (int j = 0; j < all.Count; j++)
         {
-            if (j != src) { all[j].Plot.Axes.SetLimitsX(l, r); all[j].Refresh(); }
+            if (j != src) all[j].Plot.Axes.SetLimitsX(l, r);
             _lastL[j] = l; _lastR[j] = r;
         }
+        RefitY(all, l, r);   // dikey ölçek her zaman görünen mumlara göre
+        foreach (var fp in all) fp.Refresh();
     }
 
     // ================================================================= göstergeler
@@ -520,6 +604,16 @@ public class MarketWatchForm : Form
         return DefaultColor(index * 3 + output);
     }
 
+    private static ScottPlot.Color FillColor(string hex, int opacity, ScottPlot.Color fallback)
+    {
+        ScottPlot.Color c;
+        try { c = ScottPlot.Color.FromHex(hex); } catch { c = fallback; }
+        return c.WithAlpha((byte)Math.Round(Math.Clamp(opacity, 0, 100) * 2.55));
+    }
+
+    /// <summary>Ichimoku bulutunun ileriye çizildiği mum sayısı (görünüm sağ kenarını ayarlamak için).</summary>
+    private int _futureBars;
+
     /// <summary>Göstergeleri panellere dağıtır. Gizli göstergenin paneli de oluşturulur ki listeden tekrar açılabilsin.</summary>
     private (List<ChartPanel> Panels, Dictionary<string, List<ChartIndicator>> Legend) BuildIndicatorPanels(
         List<Candle> candles, double[] xs)
@@ -531,6 +625,8 @@ public class MarketWatchForm : Form
             if (!panels.TryGetValue(key, out var p)) panels[key] = p = CreatePanel(key);
             return p;
         }
+        double barW = xs.Length > 1 ? xs[^1] - xs[^2] : 1.0 / 24;
+        _futureBars = 0;
 
         for (int idx = 0; idx < _settings.ChartIndicators.Count; idx++)
         {
@@ -538,31 +634,79 @@ public class MarketWatchForm : Form
             var ops = ExpandForChart(ind.Op);
             string mainKey = PanelKey(ops[0].Kind, ops[0].Output) ?? "price";
 
+            // her çıktının x/y dizileri (Ichimoku bulutu son mumdan sonrasına da uzar)
+            var outX = new double[ops.Count][];
+            var outY = new double[ops.Count][];
+            (double[] A, double[] B)? future = null;
+            if (ind.Op.Kind == IndicatorKind.Ichimoku && ind.Visible)
+                future = IndicatorLibrary.IchimokuFuture(ind.Op, candles);
+
             for (int k = 0; k < ops.Count; k++)
             {
                 var o = ops[k];
+                var y = IndicatorLibrary.Compute(o, candles);
+                var x = xs;
+                double[]? ahead = future == null ? null : o.Output == 2 ? future.Value.A : o.Output == 3 ? future.Value.B : null;
+                if (ahead != null)
+                {
+                    x = new double[xs.Length + ahead.Length];
+                    Array.Copy(xs, x, xs.Length);
+                    for (int f = 0; f < ahead.Length; f++) x[xs.Length + f] = xs[^1] + (f + 1) * barW;
+                    y = y.Concat(ahead).ToArray();
+                    _futureBars = Math.Max(_futureBars, ahead.Length);
+                }
+                outX[k] = x;
+                outY[k] = y;
+
                 string key = PanelKey(o.Kind, o.Output) ?? "price";
                 var panel = Get(key);
                 if (!legend.TryGetValue(key, out var list)) legend[key] = list = new();
                 if (!list.Contains(ind)) list.Add(ind);
                 if (!ind.Visible) continue;
 
-                var (sx, sy) = CleanSeries(xs, IndicatorLibrary.Compute(o, candles));
+                var (sx, sy) = CleanSeries(x, y);
                 if (sx.Length == 0) continue;
                 panel.Lines.Add(new ChartSeries
                 {
                     Name = o.Describe(), X = sx, Y = sy,
-                    LineColor = ColorOf(ind, k, idx),
-                    Width = ind.Width,
+                    LineColor = ColorOf(ind, k, idx).WithAlpha((byte)Math.Round(ind.OpacityOf(k) * 2.55)),
+                    Width = ind.WidthOf(k),
                     Dots = o.Kind == IndicatorKind.ParabolicSar
                 });
             }
 
-            if (ind.Visible)
+            if (!ind.Visible) continue;
+
+            foreach (var level in MarketWatchSettings.GuideLevels(ind.Op.Kind))
             {
                 var main = Get(mainKey);
-                foreach (var level in MarketWatchSettings.GuideLevels(ind.Op.Kind))
-                    if (!main.HLines.Contains(level)) main.HLines.Add(level);
+                if (!main.HLines.Contains(level)) main.HLines.Add(level);
+            }
+
+            // alan boyamaları
+            foreach (var fill in ind.Fills ?? ChartIndicator.DefaultFills(ind.Op.Kind))
+            {
+                if (fill.From < 0 || fill.From >= ops.Count || fill.To >= ops.Count || fill.To == fill.From) continue;
+                var fx = outX[fill.From];
+                var fa = outY[fill.From];
+                double[] fb;
+                if (fill.To < 0)
+                {
+                    fb = Enumerable.Repeat(fill.Level, fa.Length).ToArray();
+                }
+                else
+                {
+                    var other = outY[fill.To];
+                    if (outX[fill.To].Length > fx.Length) { fx = outX[fill.To]; fa = fa.Concat(Enumerable.Repeat(double.NaN, fx.Length - fa.Length)).ToArray(); }
+                    fb = other.Length >= fx.Length ? other : other.Concat(Enumerable.Repeat(double.NaN, fx.Length - other.Length)).ToArray();
+                }
+                string key = PanelKey(ops[fill.From].Kind, ops[fill.From].Output) ?? "price";
+                Get(key).Fills.Add(new ChartFill
+                {
+                    X = fx, A = fa, B = fb,
+                    Up = FillColor(fill.UpColor, fill.Opacity, WinColor),
+                    Down = FillColor(fill.DownColor, fill.Opacity, LossColor)
+                });
             }
         }
         if (!panels.ContainsKey("price")) panels["price"] = CreatePanel("price");
@@ -584,7 +728,7 @@ public class MarketWatchForm : Form
             var fp = plots[i];
             var items = legendMap.TryGetValue(panels[i].Key, out var l) ? l : new List<ChartIndicator>();
             string sig = string.Join("|", items.Select(x =>
-                $"{_settings.ChartIndicators.IndexOf(x)}:{x.Op.Key()}:{x.Visible}:{x.Width}:{string.Join(",", x.Colors)}")) + "|" + Theme.IsDark;
+                $"{_settings.ChartIndicators.IndexOf(x)}:{x.Op.Key()}:{x.Visible}:{x.Width}:{string.Join(",", x.Colors)}:{string.Join(",", x.Widths)}:{string.Join(",", x.Opacities)}")) + "|" + Theme.IsDark;
 
             if (_legends.TryGetValue(fp, out var existing) && existing.Signature == sig) { PlaceLegend(fp, existing.Panel); continue; }
             if (existing.Panel != null) { fp.Controls.Remove(existing.Panel); existing.Panel.Dispose(); }
@@ -599,8 +743,7 @@ public class MarketWatchForm : Form
 
     private static void PlaceLegend(ScottPlot.WinForms.FormsPlot fp, Control legend)
     {
-        int left = (int)(90 * fp.DisplayScale) + 6;   // sol eksen genişliği (LockLeftAxis) + boşluk
-        legend.Location = new Point(left, 4);
+        legend.Location = new Point((int)(16 * fp.DisplayScale), 4);   // fiyat ekseni sağda: liste grafiğin en solunda
     }
 
     private FlowLayoutPanel BuildLegend(List<ChartIndicator> items)
@@ -667,12 +810,28 @@ public class MarketWatchForm : Form
 
     // ================================================================= izleme listesi
 
+    private bool _applyingOrder;
+
+    private void ApplyColumnOrder()
+    {
+        var order = _settings.ColumnOrder;
+        if (order == null) return;
+        _applyingOrder = true;
+        try
+        {
+            int i = 0;
+            foreach (var name in order)
+                if (_grid.Columns.Contains(name)) _grid.Columns[name]!.DisplayIndex = i++;
+        }
+        finally { _applyingOrder = false; }
+    }
+
     private void RebuildWatchlist()
     {
         _grid.Rows.Clear();
         foreach (var g in _settings.Groups)
         {
-            int hi = _grid.Rows.Add("▾ " + g.Name, "", "", "");
+            int hi = _grid.Rows.Add("", "", "", "");   // yazı RowPostPaint'te tüm satıra çizilir
             var hr = _grid.Rows[hi];
             hr.Tag = g;   // grup satırı
             hr.DefaultCellStyle.Font = new Font(Font, FontStyle.Bold);
@@ -913,9 +1072,13 @@ public class IndicatorStyleForm : Form
     private readonly int _index;
     private readonly OperandEditor _editor = new("Gösterge ve parametreler");
     private readonly CheckBox _visible = new() { Text = "Grafikte göster", AutoSize = true };
-    private readonly NumericUpDown _width = new() { Minimum = 0.5m, Maximum = 8, Increment = 0.5m, DecimalPlaces = 1, Width = 70 };
+    private readonly List<decimal> _widths = new();
+    private readonly List<int> _opacities = new();
     private readonly FlowLayoutPanel _colorRows = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly List<Color> _colors = new();
+    private readonly FlowLayoutPanel _fillRows = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+    private readonly List<AreaFill> _fills;
+    private IndicatorKind _kind;
 
     public IndicatorStyleForm(ChartIndicator target, int index)
     {
@@ -932,18 +1095,21 @@ public class IndicatorStyleForm : Form
 
         _editor.Value = target.Op;
         _visible.Checked = target.Visible;
-        _width.Value = Math.Clamp((decimal)target.Width, _width.Minimum, _width.Maximum);
+        _widths.AddRange(Enumerable.Range(0, 4).Select(k => Math.Clamp((decimal)target.WidthOf(k), 0.5m, 8m)));
+        _opacities.AddRange(Enumerable.Range(0, 4).Select(target.OpacityOf));
         _colors.AddRange(Enumerable.Range(0, 4).Select(k => ColorFor(target, k, _index)));
-
-        var widthRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        widthRow.Controls.Add(new Label { Text = "Çizgi kalınlığı:", AutoSize = true, Margin = new Padding(3, 6, 3, 0) });
-        widthRow.Controls.Add(_width);
+        _fills = (target.Fills ?? ChartIndicator.DefaultFills(target.Op.Kind)).Select(f => f.Copy()).ToList();
+        _kind = target.Op.Kind;
 
         var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         right.Controls.Add(_visible);
-        right.Controls.Add(widthRow);
-        right.Controls.Add(new Label { Text = "Çizgi renkleri:", AutoSize = true, Margin = new Padding(3, 8, 3, 2) });
+        right.Controls.Add(new Label { Text = "Çizgiler (renk, kalınlık, opaklık %):", AutoSize = true, Margin = new Padding(3, 8, 3, 2) });
         right.Controls.Add(_colorRows);
+        right.Controls.Add(new Label { Text = "Alan boyama (iki çizgi arası ya da çizgi ile seviye arası):", AutoSize = true, Margin = new Padding(3, 10, 3, 2) });
+        right.Controls.Add(_fillRows);
+        var btnAddFill = MarketWatchForm.AutoButton("+ Alan ekle");
+        btnAddFill.Click += (_, _) => AddFill();
+        right.Controls.Add(btnAddFill);
 
         var btnOk = MarketWatchForm.AutoButton("Tamam");
         var btnCancel = MarketWatchForm.AutoButton("İptal");
@@ -966,7 +1132,8 @@ public class IndicatorStyleForm : Form
         BuildColorRows();
         // Gösterge türü değişince renk satırları yeni çıktılara göre yenilenir
         foreach (Control c in _editor.Controls)
-            if (c is ComboBox cb) cb.SelectedIndexChanged += (_, _) => BuildColorRows();
+            if (c is ComboBox cb) cb.SelectedIndexChanged += (_, _) => { BuildColorRows(); OnKindMaybeChanged(); };
+        BuildFillRows();
 
         btnOk.Click += (_, _) => Apply();
         Theme.Attach(this);
@@ -993,11 +1160,137 @@ public class IndicatorStyleForm : Form
                 _colors[output] = cd.Color;
                 swatch.BackColor = cd.Color;
             };
+            var width = new NumericUpDown
+            {
+                Minimum = 0.5m, Maximum = 8, Increment = 0.5m, DecimalPlaces = 1, Width = 60,
+                Value = _widths[output], Margin = new Padding(6, 2, 2, 2)
+            };
+            width.ValueChanged += (_, _) => _widths[output] = width.Value;
+            var opacity = new NumericUpDown
+            {
+                Minimum = 0, Maximum = 100, Increment = 5, Width = 58,
+                Value = _opacities[output], Margin = new Padding(6, 2, 2, 2)
+            };
+            opacity.ValueChanged += (_, _) => _opacities[output] = (int)opacity.Value;
             var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
             r.Controls.Add(swatch);
-            r.Controls.Add(new Label { Text = name, AutoSize = true, Margin = new Padding(4, 6, 3, 0) });
+            r.Controls.Add(new Label { Text = "Kalınlık", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(6, 6, 0, 0) });
+            r.Controls.Add(width);
+            r.Controls.Add(new Label { Text = "Opaklık %", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(6, 6, 0, 0) });
+            r.Controls.Add(opacity);
+            r.Controls.Add(new Label { Text = name, AutoSize = true, Margin = new Padding(6, 6, 3, 0) });
             _colorRows.Controls.Add(r);
         }
+    }
+
+    private List<string> OutputNames()
+    {
+        var ops = ChartKit.ExpandForChart(_editor.Value);
+        return ops.Select(o =>
+        {
+            var info = IndicatorCatalog.Get(o.Kind);
+            return o.Output < info.Outputs.Length ? info.Outputs[o.Output] : info.Name;
+        }).ToList();
+    }
+
+    private void OnKindMaybeChanged()
+    {
+        var kind = _editor.Value.Kind;
+        if (kind == _kind) return;
+        _kind = kind;
+        // yeni türün çizgileriyle uyuşmayan alanlar atılır; türün varsayılan alanı (Ichimoku bulutu) eklenir
+        int n = ChartKit.ExpandForChart(_editor.Value).Count;
+        _fills.RemoveAll(f => f.From >= n || f.To >= n);
+        if (_fills.Count == 0) _fills.AddRange(ChartIndicator.DefaultFills(kind));
+        BuildFillRows();
+    }
+
+    private void AddFill()
+    {
+        var names = OutputNames();
+        var f = new AreaFill { From = 0, To = names.Count > 1 ? names.Count - 1 : -1 };
+        if (f.To < 0)
+        {
+            var levels = MarketWatchSettings.GuideLevels(_editor.Value.Kind).ToList();
+            if (levels.Count > 0) f.Level = levels[0];
+        }
+        _fills.Add(f);
+        BuildFillRows();
+    }
+
+    private void BuildFillRows()
+    {
+        _fillRows.SuspendLayout();
+        foreach (Control c in _fillRows.Controls.Cast<Control>().ToList()) c.Dispose();
+        _fillRows.Controls.Clear();
+        var names = OutputNames();
+        if (_fills.Count == 0)
+            _fillRows.Controls.Add(new Label { Text = "Boyalı alan yok.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(3, 2, 3, 2) });
+
+        foreach (var fill in _fills)
+        {
+            var f = fill;
+            var cmbFrom = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+            cmbFrom.Items.AddRange(names.ToArray<object>());
+            cmbFrom.SelectedIndex = Math.Clamp(f.From, 0, names.Count - 1);
+
+            var cmbTo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+            cmbTo.Items.AddRange(names.ToArray<object>());
+            cmbTo.Items.Add("Sabit seviye");
+            cmbTo.SelectedIndex = f.To >= 0 && f.To < names.Count ? f.To : names.Count;
+
+            var level = new NumericUpDown
+            {
+                Minimum = -1_000_000_000, Maximum = 1_000_000_000, DecimalPlaces = 2, Width = 80,
+                Value = (decimal)Math.Clamp(f.Level, -1e9, 1e9), Visible = f.To < 0
+            };
+
+            var up = ColorSwatch(f.UpColor, "Üstteyken rengi", hex => f.UpColor = hex);
+            var down = ColorSwatch(f.DownColor, "Alttayken rengi", hex => f.DownColor = hex);
+
+            var opacity = new NumericUpDown { Minimum = 0, Maximum = 100, Increment = 5, Width = 55, Value = Math.Clamp(f.Opacity, 0, 100) };
+            var btnDel = MarketWatchForm.AutoButton("✕");
+
+            cmbFrom.SelectedIndexChanged += (_, _) => f.From = cmbFrom.SelectedIndex;
+            cmbTo.SelectedIndexChanged += (_, _) =>
+            {
+                f.To = cmbTo.SelectedIndex >= names.Count ? -1 : cmbTo.SelectedIndex;
+                level.Visible = f.To < 0;
+            };
+            level.ValueChanged += (_, _) => f.Level = (double)level.Value;
+            opacity.ValueChanged += (_, _) => f.Opacity = (int)opacity.Value;
+            btnDel.Click += (_, _) => { _fills.Remove(f); BuildFillRows(); };
+
+            Label L(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(3, 6, 2, 0) };
+            var row1 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+            row1.Controls.AddRange(new Control[] { cmbFrom, L("ile"), cmbTo, level, btnDel });
+            var row2 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+            row2.Controls.AddRange(new Control[] { L("Üstteyken:"), up, L("Alttayken:"), down, L("Opaklık %:"), opacity });
+            _fillRows.Controls.Add(row1);
+            _fillRows.Controls.Add(row2);
+        }
+        _fillRows.ResumeLayout();
+        Theme.ApplyTo(_fillRows);
+    }
+
+    private Button ColorSwatch(string hex, string tip, Action<string> set)
+    {
+        Color c;
+        try { c = ColorTranslator.FromHtml(hex); } catch { c = Color.Gray; }
+        var b = new Button
+        {
+            Text = "", Width = 40, Height = 22, FlatStyle = FlatStyle.Flat,
+            BackColor = c, Tag = Theme.KeepColorTag, Cursor = Cursors.Hand, Margin = new Padding(2, 2, 4, 2)
+        };
+        new ToolTip().SetToolTip(b, tip);
+        b.Click += (_, _) =>
+        {
+            using var cd = new ColorDialog { Color = b.BackColor, FullOpen = true };
+            if (cd.ShowDialog(this) != DialogResult.OK) return;
+            b.BackColor = cd.Color;
+            set($"#{cd.Color.R:X2}{cd.Color.G:X2}{cd.Color.B:X2}");
+        };
+        return b;
     }
 
     private void Apply()
@@ -1005,9 +1298,13 @@ public class IndicatorStyleForm : Form
         var op = _editor.Value;
         _target.Op = op;
         _target.Visible = _visible.Checked;
-        _target.Width = (float)_width.Value;
+        int lines = ChartKit.ExpandForChart(op).Count;
+        _target.Widths = _widths.Take(lines).Select(w => (float)w).ToList();
+        _target.Opacities = _opacities.Take(lines).ToList();
+        _target.Width = (float)_widths[0];
         int n = ChartKit.ExpandForChart(op).Count;
         _target.Colors = _colors.Take(n).Select(c => $"#{c.R:X2}{c.G:X2}{c.B:X2}").ToList();
+        _target.Fills = _fills.Where(f => f.From >= 0 && f.From < n && f.To < n && f.To != f.From).Select(f => f.Copy()).ToList();
     }
 
     private static Color ColorFor(ChartIndicator ind, int output, int index)
@@ -1026,6 +1323,7 @@ public class IndicatorStyleForm : Form
         return new ChartIndicator
         {
             Op = op,
+            Fills = ChartIndicator.DefaultFills(op.Kind),
             Colors = Enumerable.Range(0, n).Select(k =>
             {
                 var c = ChartKit.DefaultColor(index * 3 + k).ToSDColor();
@@ -1039,7 +1337,10 @@ public class IndicatorStyleForm : Form
         Op = Operand.Of(x.Op.Kind, x.Op.P1, x.Op.P2, x.Op.P3, x.Op.Output),
         Visible = x.Visible,
         Width = x.Width,
-        Colors = x.Colors.ToList()
+        Widths = x.Widths.ToList(),
+        Opacities = x.Opacities.ToList(),
+        Colors = x.Colors.ToList(),
+        Fills = x.Fills?.Select(f => f.Copy()).ToList()
     };
 }
 

@@ -94,25 +94,13 @@ public static class IndicatorLibrary
                 return ParabolicSar(c, o.P1 > 0 ? o.P1 : 0.02, o.P2 > 0 ? o.P2 : 0.2);
 
             case IndicatorKind.Ichimoku:
+                if (o.Output <= 1)
                 {
-                    var hh1 = RollingExtreme(c, p1, true); var ll1 = RollingExtreme(c, p1, false);
-                    var hh2 = RollingExtreme(c, p2, true); var ll2 = RollingExtreme(c, p2, false);
-                    var tenkan = Mid(hh1, ll1);
-                    var kijun = Mid(hh2, ll2);
-                    if (o.Output == 0) return tenkan;
-                    if (o.Output == 1) return kijun;
-                    double[] span;
-                    if (o.Output == 2)
-                    {
-                        span = new double[n];
-                        for (int i = 0; i < n; i++) span[i] = (tenkan[i] + kijun[i]) / 2;
-                    }
-                    else
-                    {
-                        span = Mid(RollingExtreme(c, p3, true), RollingExtreme(c, p3, false));
-                    }
-                    return Shift(span, p2);   // bulut, Kijun periyodu kadar ileri kaydırılır (sadece geçmiş veri)
+                    int per = o.Output == 0 ? p1 : p2;
+                    return Mid(RollingExtreme(c, per, true), RollingExtreme(c, per, false));
                 }
+                // bulut, Kijun periyodu kadar ileri kaydırılır (sadece geçmiş veri)
+                return Shift(IchimokuRawSpan(c, p1, p2, p3, o.Output == 2), p2);
 
             case IndicatorKind.Donchian:
                 {
@@ -244,6 +232,39 @@ public static class IndicatorLibrary
     }
 
     /// <summary>Son p mumun en yüksek High (max) ya da en düşük Low değeri; monoton kuyruk ile O(n).</summary>
+    /// <summary>Kaydırılmamış Senkou A (spanA=true) ya da B değerleri: i. eleman i. mumda hesaplanan değerdir.</summary>
+    private static double[] IchimokuRawSpan(IReadOnlyList<Candle> c, int p1, int p2, int p3, bool spanA)
+    {
+        if (!spanA) return Mid(RollingExtreme(c, p3, true), RollingExtreme(c, p3, false));
+        var tenkan = Mid(RollingExtreme(c, p1, true), RollingExtreme(c, p1, false));
+        var kijun = Mid(RollingExtreme(c, p2, true), RollingExtreme(c, p2, false));
+        var span = new double[c.Count];
+        for (int i = 0; i < span.Length; i++) span[i] = (tenkan[i] + kijun[i]) / 2;
+        return span;
+    }
+
+    /// <summary>
+    /// Ichimoku bulutunun son mumdan sonraki (gelecekteki) kısmı: Senkou A/B için Kijun periyodu kadar değer.
+    /// k. eleman, son mumdan k+1 mum sonrasına çizilir. Yalnızca grafikte kullanılır; strateji hesaplarına girmez.
+    /// </summary>
+    public static (double[] SpanA, double[] SpanB) IchimokuFuture(Operand o, IReadOnlyList<Candle> c)
+    {
+        int p1 = Math.Max(1, (int)Math.Round(o.P1));
+        int p2 = Math.Max(1, (int)Math.Round(o.P2));
+        int p3 = Math.Max(1, (int)Math.Round(o.P3));
+        var a = IchimokuRawSpan(c, p1, p2, p3, true);
+        var b = IchimokuRawSpan(c, p1, p2, p3, false);
+        var fa = new double[p2];
+        var fb = new double[p2];
+        for (int k = 0; k < p2; k++)
+        {
+            int src = c.Count - p2 + k;
+            fa[k] = src >= 0 ? a[src] : double.NaN;
+            fb[k] = src >= 0 ? b[src] : double.NaN;
+        }
+        return (fa, fb);
+    }
+
     private static double[] RollingExtreme(IReadOnlyList<Candle> c, int p, bool max)
     {
         int n = c.Count;

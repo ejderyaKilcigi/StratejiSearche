@@ -24,7 +24,29 @@ public static class ChartKit
         public string Title = "";
         public List<ChartSeries> Lines = new();
         public List<double> HLines = new();
+        public List<ChartFill> Fills = new();
         public double? FixedMin, FixedMax;
+    }
+
+    /// <summary>İki çizgi (ya da çizgi ile seviye) arasındaki boyalı alan. A, B ve X aynı uzunluktadır; NaN yerlerde alan kesilir.</summary>
+    public class ChartFill
+    {
+        public double[] X = Array.Empty<double>();
+        public double[] A = Array.Empty<double>();
+        public double[] B = Array.Empty<double>();
+        public ScottPlot.Color Up, Down;
+    }
+
+    /// <summary>Alanı, çizgilerin kesiştiği yerlerde renk değiştiren yarı saydam çokgenlerle çizer.</summary>
+    public static void PlotFill(ScottPlot.Plot plot, ChartFill f)
+    {
+        foreach (var piece in AreaFillGeometry.Build(f.X, f.A, f.B))
+        {
+            var poly = plot.Add.Polygon(piece.X, piece.Y);
+            poly.FillColor = piece.Up ? f.Up : f.Down;
+            poly.LineWidth = 0;
+            poly.LineColor = ScottPlot.Colors.Transparent;
+        }
     }
 
     public static readonly ScottPlot.Color[] SeriesPalette =
@@ -296,6 +318,24 @@ public static class ChartKit
         // Tüm panellerde sol eksen aynı genişlikte olsun ki zaman eksenleri hizalı kalsın
         plot.Axes.Left.MinimumSize = 90;
         plot.Axes.Left.MaximumSize = 90;
+    }
+
+    /// <summary>
+    /// Değer eksenini sağa alır (piyasa takibi): tüm çizimler sağ eksene bağlanır, sol eksen gizlenir.
+    /// Sağ eksen her panelde aynı genişlikte tutulur ki zaman eksenleri hizalı kalsın.
+    /// </summary>
+    public static void UseRightAxis(ScottPlot.Plot plot, string label)
+    {
+        foreach (var p in plot.GetPlottables()) p.Axes.YAxis = plot.Axes.Right;
+        // sol eksen yalnızca dar bir boşluk olarak kalır (tarih etiketleri kenara yapışmasın)
+        plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.EmptyTickGenerator();
+        plot.Axes.Left.Label.Text = "";
+        plot.Axes.Left.MinimumSize = 14;
+        plot.Axes.Left.MaximumSize = 14;
+        plot.Axes.Right.IsVisible = true;
+        plot.Axes.Right.Label.Text = label;
+        plot.Axes.Right.MinimumSize = 90;
+        plot.Axes.Right.MaximumSize = 90;
     }
 
     public static void PlotSeries(ScottPlot.Plot plot, ChartSeries s, float width)
