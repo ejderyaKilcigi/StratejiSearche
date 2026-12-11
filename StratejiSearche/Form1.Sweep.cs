@@ -282,15 +282,7 @@ public partial class Form1
                 return;
             }
 
-            var settings = new BacktestSettings
-            {
-                Leverage = numLev.Value,
-                StopLossPct = numSl.Value / 100m,
-                TakeProfitPct = numTp.Value / 100m,
-                AllowLong = chkLong.Checked,
-                AllowShort = chkShort.Checked,
-                PeriodsPerYear = perYear
-            };
+            var settings = ReadSettings(perYear);   // funding dahil, backtest ile aynı ayarlar
             double ratio = (double)numTrain.Value / 100.0;
 
             var sweepProgress = new Progress<int>(n => lblStatus.Text = $"Tarama: {n:N0} / {total:N0}");

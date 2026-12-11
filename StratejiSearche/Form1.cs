@@ -116,6 +116,7 @@ public partial class Form1 : Form
         tabs.TabPages.Add(tabEquity);
         tabs.TabPages.Add(tabTrades);
         tabs.TabPages.Add(BuildSweepTab());
+        tabs.TabPages.Add(BuildWalkForwardTab());
         tabs.TabPages.Add(BuildStressTab());
         tabs.TabPages.Add(BuildPaperTab());
 

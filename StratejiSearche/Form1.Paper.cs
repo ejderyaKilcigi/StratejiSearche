@@ -6,7 +6,8 @@ namespace StratejiSearche;
 
 /// <summary>
 /// "Paper Trading" sekmesi: seçili stratejiyi canlı Binance mumlarıyla, sanal bakiyeyle çalıştırır.
-/// Gerçek emir göndermez, API anahtarı kullanmaz. Ayarlar üst çubuktan alınır.
+/// Ayarlar üst çubuktan alınır. Gerçek hesaba emir göndermez; isteğe bağlı olarak Binance TEST hesabına
+/// emir gönderebilir (bkz. Form1.Testnet.cs).
 /// </summary>
 public partial class Form1
 {
@@ -39,12 +40,13 @@ public partial class Form1
         top.Controls.Add(numPaperCapital);
         top.Controls.Add(btnLogs);
         top.Controls.Add(btnTelegram);
+        AddTestnetControls(top);
         top.Controls.Add(new Label
         {
             AutoSize = true,
             ForeColor = Theme.Muted,
             Margin = new Padding(12, 8, 3, 0),
-            Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Gerçek emir gönderilmez."
+            Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Testnet kutusu işaretli değilse hiçbir emir gönderilmez."
         });
 
         lblPaperStatus = new Label
@@ -69,8 +71,14 @@ public partial class Form1
 
         // Alt kısım: solda sanal işlemler, sağda olay günlüğü
         var bottom = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
-        bottom.Panel1.Controls.Add(gridPaperTrades);
-        bottom.Panel1.Controls.Add(new Label { Text = "Sanal işlemler", Dock = DockStyle.Top, Height = 20 });
+        var tradeTabs = new TabControl { Dock = DockStyle.Fill };
+        var pageVirtual = new TabPage("Sanal işlemler");
+        pageVirtual.Controls.Add(gridPaperTrades);
+        var pageTestnet = new TabPage("Testnet emirleri");
+        pageTestnet.Controls.Add(BuildTestnetPanel());
+        tradeTabs.TabPages.Add(pageVirtual);
+        tradeTabs.TabPages.Add(pageTestnet);
+        bottom.Panel1.Controls.Add(tradeTabs);
         bottom.Panel2.Controls.Add(lstPaperLog);
         bottom.Panel2.Controls.Add(new Label { Text = "Olay günlüğü (saatler yerel)", Dock = DockStyle.Top, Height = 20 });
 
@@ -113,6 +121,9 @@ public partial class Form1
         FormClosing += (_, _) =>
         {
             _paperCts?.Cancel();
+            var tn = _testnet;
+            _testnet = null;
+            if (tn != null) Task.Run(() => tn.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
             var tg = _telegram;
             if (tg != null) Task.Run(() => tg.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
         };
@@ -147,6 +158,13 @@ public partial class Form1
                 return;
             }
 
+            if (!await StartTestnetAsync(symbol, settings))
+            {
+                lblPaperStatus.Text = "Başlatılmadı (Testnet ayarı / onayı).";
+                btnPaperStart.Enabled = true;
+                return;
+            }
+
             _paper = new PaperTradingSession(def, symbol, interval, span, settings, history);
             _paperDef = ParameterSweep.Clone(def);
             _paperPanelSignature = -1;
@@ -154,6 +172,7 @@ public partial class Form1
             _paper.EventRaised += e => OnUi(() => AddPaperLog(e));
             _paperRunner = new PaperTradingRunner(_paper, new BinanceLiveCandleSource(), span);
             _paperRunner.StatusChanged += st => OnUi(() => ShowPaperStatus(st));
+            _paperRunner.StatusChanged += ForwardToTestnet;   // pozisyon değişince test hesabına emir
             _paperRunner.Warning += e => OnUi(() => AddPaperLog(e));
 
             lstPaperLog.Items.Clear();
@@ -174,6 +193,7 @@ public partial class Form1
         catch (Exception ex)
         {
             lblPaperStatus.Text = "Hata: " + ex.Message;
+            await StopTestnetAsync(askClose: false);
             btnPaperStart.Enabled = true;
         }
     }
@@ -188,6 +208,7 @@ public partial class Form1
             try { await _paperTask; } catch { /* iptal */ }
         }
         _paper.Stop(DateTime.UtcNow);
+        await StopTestnetAsync(askClose: true);
         var st = _paper.GetStatus();
         ShowPaperStatus(st);
         AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
@@ -228,6 +249,7 @@ public partial class Form1
         }
         _paper.EventRaised += Forward;
         _paperRunner.Warning += Forward;
+        if (_testnet != null) _testnet.EventRaised += Forward;   // testnet emirleri de bildirilir
         _telegram = tg;
 
         tg.Enqueue(TelegramNotifier.Format(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info, startMessage), symbol, interval, strategy));
@@ -289,6 +311,7 @@ public partial class Form1
             (st.Busted ? " | BAKİYE SIFIRLANDI" : "");
         lblPaperStatus.ForeColor = retPct >= 0 ? Theme.Positive : Theme.Negative;
 
+        _ = RefreshTestnetStatusAsync();
         try { RedrawPaperChart(); }
         catch (Exception ex) { plotPaper.Plot.Title("Grafik çizilemedi: " + ex.Message); plotPaper.Refresh(); }
     }

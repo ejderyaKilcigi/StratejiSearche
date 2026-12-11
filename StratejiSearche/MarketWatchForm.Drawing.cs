@@ -98,6 +98,7 @@ public partial class MarketWatchForm
         _drawBar.Controls.Add(btnClear);
 
         HookPlot(_plot);
+        HookAlertMenu(_plot);
 
         KeyPreview = true;
         KeyDown += (_, e) =>
@@ -383,6 +384,7 @@ public partial class MarketWatchForm
             foreach (var d in SymbolDrawings.Where(d => d.Panel == key)) AddDrawing(plot, list, d, bar, d == _selected);
             if (_measure?.Panel == key) AddDrawing(plot, list, _measure, bar, false);
             if (_pending?.Panel == key) AddDrawing(plot, list, _pending, bar, false);
+            if (key == "price") AddAlertLines(plot, list);
 
             foreach (var pl in list) pl.Axes.YAxis = plot.Axes.Right;
             if (refresh) fp.Refresh();

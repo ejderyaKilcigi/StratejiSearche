@@ -111,6 +111,7 @@ public partial class MarketWatchForm : Form
             _chartTimer.Start();
             _tickerTimer.Start();
             _syncTimer.Start();
+            StartAlerts();
         };
         FormClosing += (_, e) =>
         {
@@ -120,6 +121,7 @@ public partial class MarketWatchForm : Form
         FormClosed += (_, _) =>
         {
             _chartTimer.Stop(); _tickerTimer.Stop(); _syncTimer.Stop();
+            StopAlerts();
             Theme.Changed -= OnThemeChanged;
             _settings.VisibleBars = (int)_numBars.Value;
             _settings.Save();
@@ -155,6 +157,7 @@ public partial class MarketWatchForm : Form
         top.Controls.Add(new Label { Text = "Gösterilen mum:", AutoSize = true, Margin = new Padding(12, 8, 3, 0) });
         top.Controls.Add(_numBars);
         top.Controls.Add(_chkFollow);
+        top.Controls.Add(CreateAlertButton());
         top.Controls.Add(btnLab);
         top.Controls.Add(_lblStatus);
 

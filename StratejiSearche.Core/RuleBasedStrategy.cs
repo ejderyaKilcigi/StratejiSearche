@@ -21,7 +21,7 @@ public static class RuleEvaluator
         return result;
     }
 
-    private static bool[] EvaluateCondition(Condition cd, IReadOnlyList<Candle> c, IDictionary<string, double[]> cache)
+    public static bool[] EvaluateCondition(Condition cd, IReadOnlyList<Candle> c, IDictionary<string, double[]> cache)
     {
         int n = c.Count;
         var a = Get(cd.Left, c, cache);
