@@ -99,6 +99,7 @@ public partial class MarketWatchForm : Form
         RebuildWatchlist();
         HighlightInterval();
         UpdateToolButtons();
+        UpdateWalletViews();
 
         _chartTimer.Tick += async (_, _) => await PollChartAsync();
         _tickerTimer.Tick += async (_, _) => await PollTickersAsync();
@@ -158,6 +159,7 @@ public partial class MarketWatchForm : Form
         top.Controls.Add(_numBars);
         top.Controls.Add(_chkFollow);
         top.Controls.Add(CreateAlertButton());
+        top.Controls.Add(CreateWalletButton());
         top.Controls.Add(btnLab);
         top.Controls.Add(_lblStatus);
 
@@ -239,7 +241,7 @@ public partial class MarketWatchForm : Form
         };
 
         var detail = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10, 8, 6, 6) };
-        detail.Controls.AddRange(new Control[] { _detSymbol, _detSub, _detPrice, _detChange, _detRange, _detVol });
+        detail.Controls.AddRange(new Control[] { _detSymbol, _detSub, _detPrice, _detChange, _detRange, _detVol, _detWallet });
 
         var listHost = new Panel { Dock = DockStyle.Fill };
         listHost.Controls.Add(_grid);
@@ -261,7 +263,7 @@ public partial class MarketWatchForm : Form
         {
             int listW = _settings.ListPanelWidth is > 150 and < 1500 ? _settings.ListPanelWidth : 380;
             main.SplitterDistance = Math.Max(400, main.Width - listW);
-            right.SplitterDistance = Math.Max(150, right.Height - 210);
+            right.SplitterDistance = Math.Max(150, right.Height - 240);
         };
     }
 
@@ -292,6 +294,7 @@ public partial class MarketWatchForm : Form
         HighlightInterval();
         UpdateToolButtons();
         RefreshTickerCells();
+        UpdateWalletViews();
         Redraw();
     }
 
@@ -862,11 +865,13 @@ public partial class MarketWatchForm : Form
         _tickerBusy = true;
         try
         {
-            var symbols = _settings.Groups.SelectMany(g => g.Symbols).Append(_settings.Symbol).Distinct().ToList();
+            var symbols = _settings.Groups.SelectMany(g => g.Symbols).Append(_settings.Symbol)
+                .Concat(_wallet.Select(h => h.Symbol)).Distinct().ToList();
             var list = await _market.GetTickersAsync(symbols);
             foreach (var t in list) _tickers[t.Symbol] = t;
             RefreshTickerCells();
             UpdateDetail();
+            UpdateWalletViews();
         }
         catch (Exception ex)
         {
@@ -894,6 +899,7 @@ public partial class MarketWatchForm : Form
     {
         string s = _settings.Symbol;
         _detSymbol.Text = s;
+        UpdateWalletDetail();
         if (!_tickers.TryGetValue(s, out var t))
         {
             _detPrice.Text = _closed.Count > 0 ? FormatPrice((_liveBar ?? _closed[^1]).Close) : "-";
@@ -1337,7 +1343,7 @@ public class IndicatorStyleForm : Form
 
     public static ChartIndicator Copy(ChartIndicator x) => new()
     {
-        Op = Operand.Of(x.Op.Kind, x.Op.P1, x.Op.P2, x.Op.P3, x.Op.Output),
+        Op = Operand.Of(x.Op.Kind, x.Op.P1, x.Op.P2, x.Op.P3, x.Op.Output, x.Op.P4),
         Visible = x.Visible,
         Width = x.Width,
         Widths = x.Widths.ToList(),
