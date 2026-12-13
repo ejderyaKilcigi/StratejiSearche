@@ -11,27 +11,33 @@ public class OperandEditor : GroupBox
 {
     private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 26, Width = 270 };
     private readonly ComboBox _output = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 60, Width = 270 };
-    private readonly Label[] _labels = new Label[3];
-    private readonly NumericUpDown[] _nums = new NumericUpDown[3];
-    private readonly Label _tfLabel = new() { Left = 12, Top = 197, Width = 120, Height = 23, Text = "Zaman dilimi" };
-    private readonly ComboBox _tf = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 135, Top = 193, Width = 147 };
+    /// <summary>En fazla parametre sayısı (PMax, TOTT, SOTT: 4).</summary>
+    public const int MaxParams = 4;
+    private readonly Label[] _labels = new Label[MaxParams];
+    private readonly NumericUpDown[] _nums = new NumericUpDown[MaxParams];
+    /// <summary>Seçim parametreleri (ör. MA tipi) için sayı kutusunun yerinde gösterilen liste.</summary>
+    private readonly ComboBox[] _choices = new ComboBox[MaxParams];
+    private readonly Label _tfLabel = new() { Left = 12, Top = 230, Width = 120, Height = 23, Text = "Zaman dilimi" };
+    private readonly ComboBox _tf = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 135, Top = 226, Width = 147 };
     private bool _loading;
 
     public OperandEditor(string title)
     {
         Text = title;
-        Size = new Size(295, 235);
+        Size = new Size(295, 268);
 
         foreach (var info in IndicatorCatalog.All) _kind.Items.Add(info.Name);
         Controls.Add(_kind);
         Controls.Add(_output);
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < MaxParams; i++)
         {
             _labels[i] = new Label { Left = 12, Top = 98 + i * 33, Width = 120, Height = 23 };
             _nums[i] = new NumericUpDown { Left = 135, Top = 94 + i * 33, Width = 120 };
+            _choices[i] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 135, Top = 94 + i * 33, Width = 147, Visible = false };
             Controls.Add(_labels[i]);
             Controls.Add(_nums[i]);
+            Controls.Add(_choices[i]);
         }
 
         foreach (var tf in MultiTimeframe.Names) _tf.Items.Add(MultiTimeframe.DisplayName(tf));
@@ -53,7 +59,8 @@ public class OperandEditor : GroupBox
         {
             var info = IndicatorCatalog.All[_kind.SelectedIndex];
             var o = new Operand { Kind = info.Kind, Output = Math.Max(0, _output.SelectedIndex) };
-            for (int i = 0; i < info.Params.Length; i++) o.SetParam(i, (double)_nums[i].Value);
+            for (int i = 0; i < info.Params.Length && i < MaxParams; i++)
+                o.SetParam(i, info.Params[i].Choices != null ? Math.Max(0, _choices[i].SelectedIndex) : (double)_nums[i].Value);
             if (info.Kind != IndicatorKind.Constant && _tf.SelectedIndex > 0) o.Timeframe = MultiTimeframe.Names[_tf.SelectedIndex];
             return o;
         }
@@ -79,14 +86,26 @@ public class OperandEditor : GroupBox
         _output.Visible = info.Outputs.Length > 1;
         _tf.Visible = _tfLabel.Visible = info.Kind != IndicatorKind.Constant;
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < MaxParams; i++)
         {
             bool has = i < info.Params.Length;
+            var p = has ? info.Params[i] : null;
             _labels[i].Visible = has;
-            _nums[i].Visible = has;
+            _nums[i].Visible = has && p!.Choices == null;
+            _choices[i].Visible = has && p!.Choices != null;
             if (!has) continue;
+            _labels[i].Text = p!.Name;
 
-            var p = info.Params[i];
+            if (p.Choices != null)
+            {
+                var cb = _choices[i];
+                cb.Items.Clear();
+                foreach (var ch in p.Choices) cb.Items.Add(ch);
+                int sel = (int)Math.Round(source != null ? source.GetParam(i) : p.Default);
+                cb.SelectedIndex = Math.Clamp(sel, 0, p.Choices.Length - 1);
+                continue;
+            }
+
             var n = _nums[i];
             n.DecimalPlaces = p.Integer ? 0 : 4;
             n.Increment = p.Step > 0 ? (decimal)p.Step : p.Integer ? 1 : 0.1m;
@@ -100,92 +119,270 @@ public class OperandEditor : GroupBox
 }
 
 // ===================================================================== Kural grubu paneli
-/// <summary>Bir kural grubunun (ör. Long Giriş) koşul listesini ve VE/VEYA seçimini gösterir.</summary>
+/// <summary>
+/// Bir kural grubunu (ör. Long Giriş) ağaç olarak gösterir: koşullar ve iç içe VE/VEYA alt grupları.
+/// Seçili grup (ya da seçili koşulun grubu) yeni koşul ve alt grubun ekleneceği yerdir.
+/// </summary>
 public class RuleGroupPanel : Panel
 {
     private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
-    private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly TreeView _tree = new() { Dock = DockStyle.Fill, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
+    private readonly Label _hint;
     private RuleGroup _group = new();
     private bool _binding;
 
     public event EventHandler? Changed;
 
+    /// <summary>Panelin üstündeki açıklama (dal değişince güncellenebilir).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Hint { get => _hint.Text; set => _hint.Text = value; }
+
     public RuleGroupPanel(string hint)
     {
-        var lblHint = new Label { Text = hint, Dock = DockStyle.Top, Height = 34, Padding = new Padding(2, 6, 2, 0) };
+        _hint = new Label { Text = hint, Dock = DockStyle.Top, Height = 34, Padding = new Padding(2, 6, 2, 0) };
         _mode.Items.Add("Tüm koşullar sağlanmalı (VE)");
         _mode.Items.Add("Koşullardan biri yeterli (VEYA)");
         _mode.SelectedIndex = 0;
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(4) };
-        var btnAdd = FitButton("Koşul Ekle", 110);
-        var btnEdit = FitButton("Düzenle", 110);
-        var btnDel = FitButton("Sil", 110);
-        buttons.Controls.Add(btnAdd);
-        buttons.Controls.Add(btnEdit);
-        buttons.Controls.Add(btnDel);
+        var btnAdd = FitButton("Koşul Ekle", 100);
+        var btnGroup = FitButton("Alt Grup Ekle", 110);
+        var btnEdit = FitButton("Düzenle", 90);
+        var btnDel = FitButton("Sil", 70);
+        var btnUp = FitButton("▲", 40);
+        var btnDown = FitButton("▼", 40);
+        buttons.Controls.AddRange(new Control[] { btnAdd, btnGroup, btnEdit, btnDel, btnUp, btnDown });
+
+        var tip = new ToolTip();
+        tip.SetToolTip(btnGroup,
+            "Seçili gruba (ya da seçili koşulun grubuna) iç içe bir VE / VEYA grubu ekler.\n" +
+            "Ör. 'RSI < 30 VE (MACD keser VEYA Fiyat > EMA 200)' için ana grup VE, alt grup VEYA olur.\n" +
+            "Grubu 'DEĞİL' yaparsan sonucu tersine çevrilir.");
+        tip.SetToolTip(btnAdd, "Koşul, ağaçta seçili gruba eklenir. Hiçbir şey seçili değilse ana gruba eklenir.");
 
         // Sıra önemli: Fill önce, sonra Bottom, sonra Top'lar
-        Controls.Add(_list);
+        Controls.Add(_tree);
         Controls.Add(buttons);
         Controls.Add(_mode);
-        Controls.Add(lblHint);
+        Controls.Add(_hint);
 
         _mode.SelectedIndexChanged += (_, _) =>
         {
             if (_binding) return;
             _group.MatchAll = _mode.SelectedIndex == 0;
+            Refill(_tree.SelectedNode?.Tag);
             Changed?.Invoke(this, EventArgs.Empty);
         };
         btnAdd.Click += (_, _) => AddCondition();
-        btnEdit.Click += (_, _) => EditCondition();
-        _list.DoubleClick += (_, _) => EditCondition();
-        btnDel.Click += (_, _) => DeleteCondition();
+        btnGroup.Click += (_, _) => AddGroup();
+        btnEdit.Click += (_, _) => EditSelected();
+        _tree.NodeMouseDoubleClick += (_, e) => { _tree.SelectedNode = e.Node; EditSelected(); };
+        btnDel.Click += (_, _) => DeleteSelected();
+        btnUp.Click += (_, _) => MoveSelected(-1);
+        btnDown.Click += (_, _) => MoveSelected(1);
+        _tree.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) DeleteSelected(); };
     }
 
     public void Bind(RuleGroup group)
     {
         _binding = true;
         _group = group;
+        _group.Conditions ??= new();
+        _group.Groups ??= new();
         _mode.SelectedIndex = group.MatchAll ? 0 : 1;
-        Refill();
+        Refill(null);
         _binding = false;
     }
 
-    private void Refill()
+    public static string GroupTitle(RuleGroup g)
     {
-        _list.Items.Clear();
-        foreach (var c in _group.Conditions) _list.Items.Add(c.Describe());
+        string t = g.MatchAll ? "VE grubu: tümü sağlanmalı" : "VEYA grubu: biri yeterli";
+        return g.Negate ? "DEĞİL — " + t : t;
+    }
+
+    private void Refill(object? select)
+    {
+        _tree.BeginUpdate();
+        _tree.Nodes.Clear();
+        AddNodes(_tree.Nodes, _group);
+        _tree.ExpandAll();
+        _tree.EndUpdate();
+        if (select != null)
+        {
+            var node = Find(_tree.Nodes, select);
+            if (node != null) _tree.SelectedNode = node;
+        }
+    }
+
+    private static void AddNodes(TreeNodeCollection nodes, RuleGroup g)
+    {
+        string join = g.MatchAll ? "VE" : "VEYA";
+        bool first = true;
+        foreach (var c in g.Conditions)
+        {
+            nodes.Add(new TreeNode((first ? "" : join + "  ") + c.Describe()) { Tag = c, ToolTipText = c.Describe() });
+            first = false;
+        }
+        foreach (var sub in g.Groups ??= new())
+        {
+            var node = new TreeNode((first ? "" : join + "  ") + "(" + GroupTitle(sub) + ")") { Tag = sub, ToolTipText = sub.Describe() };
+            first = false;
+            sub.Conditions ??= new();
+            AddNodes(node.Nodes, sub);
+            if (sub.IsEmpty) node.Nodes.Add(new TreeNode("(boş grup — koşul ekle; boş grup yok sayılır)") { ForeColor = Color.Gray });
+            nodes.Add(node);
+        }
+    }
+
+    private static TreeNode? Find(TreeNodeCollection nodes, object tag)
+    {
+        foreach (TreeNode n in nodes)
+        {
+            if (ReferenceEquals(n.Tag, tag)) return n;
+            var r = Find(n.Nodes, tag);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    /// <summary>Düğümün içinde bulunduğu grup (kök düğümler için ana grup).</summary>
+    private RuleGroup ParentGroupOf(TreeNode node) => node.Parent?.Tag as RuleGroup ?? _group;
+
+    /// <summary>Yeni öğenin ekleneceği grup: seçili grup, seçili koşulun grubu ya da ana grup.</summary>
+    private RuleGroup TargetGroup()
+    {
+        var n = _tree.SelectedNode;
+        if (n == null) return _group;
+        if (n.Tag is RuleGroup g) return g;
+        if (n.Tag is Condition) return ParentGroupOf(n);
+        return n.Parent?.Tag as RuleGroup ?? _group;   // "boş grup" bilgi satırı
     }
 
     private void AddCondition()
     {
+        var target = TargetGroup();
         using var dlg = new ConditionDialog(new Condition());
         if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
-        _group.Conditions.Add(dlg.Result);
-        Refill();
+        target.Conditions.Add(dlg.Result);
+        Refill(dlg.Result);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    private void EditCondition()
+    private void AddGroup()
     {
-        int i = _list.SelectedIndex;
-        if (i < 0) return;
-        using var dlg = new ConditionDialog(_group.Conditions[i]);
+        var target = TargetGroup();
+        // Varsayılan olarak üst grubun tersi: VE içinde VEYA, VEYA içinde VE en sık ihtiyaç duyulan yapıdır
+        var g = new RuleGroup { MatchAll = !target.MatchAll };
+        using var dlg = new GroupDialog(g);
         if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
-        _group.Conditions[i] = dlg.Result;
-        Refill();
-        _list.SelectedIndex = i;
+        (target.Groups ??= new()).Add(g);
+        Refill(g);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    private void DeleteCondition()
+    private void EditSelected()
     {
-        int i = _list.SelectedIndex;
-        if (i < 0) return;
-        _group.Conditions.RemoveAt(i);
-        Refill();
+        var n = _tree.SelectedNode;
+        if (n == null) return;
+        if (n.Tag is Condition c)
+        {
+            var parent = ParentGroupOf(n);
+            int i = parent.Conditions.IndexOf(c);
+            if (i < 0) return;
+            using var dlg = new ConditionDialog(c);
+            if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+            parent.Conditions[i] = dlg.Result;
+            Refill(dlg.Result);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+        else if (n.Tag is RuleGroup g)
+        {
+            using var dlg = new GroupDialog(g);
+            if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+            Refill(g);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void DeleteSelected()
+    {
+        var n = _tree.SelectedNode;
+        if (n == null) return;
+        var parent = ParentGroupOf(n);
+        if (n.Tag is Condition c) parent.Conditions.Remove(c);
+        else if (n.Tag is RuleGroup g)
+        {
+            if (!g.IsEmpty && MessageBox.Show(FindForm(), "Alt grup ve içindeki tüm koşullar silinsin mi?", "Onay",
+                    MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            parent.Groups.Remove(g);
+        }
+        else return;
+        Refill(null);
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void MoveSelected(int delta)
+    {
+        var n = _tree.SelectedNode;
+        if (n == null) return;
+        var parent = ParentGroupOf(n);
+        bool moved = n.Tag switch
+        {
+            Condition c => Swap(parent.Conditions, c, delta),
+            RuleGroup g => Swap(parent.Groups, g, delta),
+            _ => false
+        };
+        if (!moved) return;
+        Refill(n.Tag);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static bool Swap<T>(List<T> list, T item, int delta)
+    {
+        int i = list.IndexOf(item), j = i + delta;
+        if (i < 0 || j < 0 || j >= list.Count) return false;
+        (list[i], list[j]) = (list[j], list[i]);
+        return true;
+    }
+}
+
+// ===================================================================== Grup penceresi
+/// <summary>Alt grubun VE/VEYA kuralını ve DEĞİL seçeneğini düzenler.</summary>
+public class GroupDialog : Form
+{
+    public GroupDialog(RuleGroup g)
+    {
+        AutoScaleDimensions = new SizeF(7F, 15F);
+        AutoScaleMode = AutoScaleMode.Font;
+        Text = "Koşul grubu";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ClientSize = new Size(460, 200);
+
+        var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 36, Width = 430 };
+        mode.Items.Add("Tüm koşullar sağlanmalı (VE)");
+        mode.Items.Add("Koşullardan biri yeterli (VEYA)");
+        mode.SelectedIndex = g.MatchAll ? 0 : 1;
+        var negate = new CheckBox { Text = "DEĞİL: grubun sonucunu tersine çevir", Left = 12, Top = 76, AutoSize = true, Checked = g.Negate };
+        var info = new Label
+        {
+            Text = "Ör. 'DEĞİL (Fiyat > EMA 200 VE RSI > 70)' bu iki koşul birlikte sağlanmadığında doğrudur.",
+            Left = 12, Top = 106, Width = 430, Height = 40
+        };
+        var btnOk = new Button { Text = "Tamam", Left = 250, Top = 152, Width = 90, Height = 34, DialogResult = DialogResult.OK };
+        var btnCancel = new Button { Text = "İptal", Left = 352, Top = 152, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
+        AcceptButton = btnOk;
+        CancelButton = btnCancel;
+        Controls.AddRange(new Control[] { new Label { Text = "Grup kuralı", Left = 12, Top = 12, AutoSize = true }, mode, negate, info, btnOk, btnCancel });
+
+        btnOk.Click += (_, _) =>
+        {
+            g.MatchAll = mode.SelectedIndex == 0;
+            g.Negate = negate.Checked;
+        };
+        Theme.Attach(this);
     }
 }
 
@@ -195,7 +392,7 @@ public class ConditionDialog : Form
     private readonly OperandEditor _left = new("Sol taraf");
     private readonly OperandEditor _right = new("Sağ taraf");
     private readonly ComboBox _op = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 312, Top = 95, Width = 220 };
-    private readonly NumericUpDown _within = new() { Minimum = 1, Maximum = 500, Left = 480, Top = 272, Width = 80 };
+    private readonly NumericUpDown _within = new() { Minimum = 1, Maximum = 500, Left = 480, Top = 305, Width = 80 };
     private readonly NumericUpDown _tol = new()
     {
         Minimum = 0,
@@ -203,7 +400,7 @@ public class ConditionDialog : Form
         DecimalPlaces = 3,
         Increment = 0.01m,
         Left = 480,
-        Top = 310,
+        Top = 343,
         Width = 80
     };
 
@@ -218,7 +415,7 @@ public class ConditionDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(850, 440);
+        ClientSize = new Size(850, 473);
         Result = c;
 
         _left.Location = new Point(10, 10);
@@ -226,8 +423,8 @@ public class ConditionDialog : Form
 
         foreach (var (_, text) in IndicatorCatalog.Comparators) _op.Items.Add(text);
 
-        var btnOk = new Button { Text = "Tamam", Left = 640, Top = 390, Width = 90, Height = 34, DialogResult = DialogResult.OK };
-        var btnCancel = new Button { Text = "İptal", Left = 745, Top = 390, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
+        var btnOk = new Button { Text = "Tamam", Left = 640, Top = 423, Width = 90, Height = 34, DialogResult = DialogResult.OK };
+        var btnCancel = new Button { Text = "İptal", Left = 745, Top = 423, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
         AcceptButton = btnOk;
         CancelButton = btnCancel;
 
@@ -236,9 +433,9 @@ public class ConditionDialog : Form
         Controls.Add(Lbl("Karşılaştırma", 312, 70));
         Controls.Add(_op);
 
-        Controls.Add(Lbl("Koşul son kaç mum içinde gerçekleşmiş olabilir:", 12, 276));
+        Controls.Add(Lbl("Koşul son kaç mum içinde gerçekleşmiş olabilir:", 12, 309));
         Controls.Add(_within);
-        Controls.Add(Lbl("Eşitlik toleransı (%):", 12, 314));
+        Controls.Add(Lbl("Eşitlik toleransı (%):", 12, 347));
         Controls.Add(_tol);
 
         Controls.Add(new Label
@@ -246,7 +443,7 @@ public class ConditionDialog : Form
             Text = "1 = sadece son kapanan mum. İki kesişimin aynı mumda olması nadirdir; " +
                    "birden fazla koşulu birleştirirken 2-5 gibi bir değer kullanabilirsin.",
             Left = 12,
-            Top = 348,
+            Top = 381,
             Width = 610,
             Height = 60
         });
@@ -282,6 +479,16 @@ public class StrategyEditorForm : Form
     private readonly TextBox _name = new() { Width = 320 };
     private readonly Panel _right = new() { Dock = DockStyle.Fill };
     private readonly RuleGroupPanel _longEntry, _longExit, _shortEntry, _shortExit;
+    private readonly RuleGroupPanel _when;
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly TabPage _whenPage = new("EĞER Koşulu");
+    private readonly ListBox _branchList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly TextBox _branchName = new() { Width = 220 };
+    private readonly CheckBox _closeOnChange = new() { Text = "Dal değişince açık pozisyonu kapat", AutoSize = true, Margin = new Padding(14, 9, 3, 0) };
+    private readonly Button _btnBranchDel, _btnBranchUp, _btnBranchDown;
+    /// <summary>Düzenlenen dal: 0..n-1 = EĞER / DEĞİLSE EĞER dalı, -1 = ana kurallar (DEĞİLSE).</summary>
+    private int _branchIndex = -1;
+    private readonly string[] _baseHints;
     private readonly TrailingStopPanel _trailing = new();
     private readonly List<StrategyDefinition> _strategies;
     private StrategyDefinition? _current;
@@ -296,7 +503,7 @@ public class StrategyEditorForm : Form
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
         Text = "Strateji Editörü";
-        ClientSize = new Size(1150, 720);
+        ClientSize = new Size(1150, 820);
         StartPosition = FormStartPosition.CenterParent;
 
         StrategyStore.EnsureSamples();
@@ -307,18 +514,81 @@ public class StrategyEditorForm : Form
         _shortEntry = new RuleGroupPanel("Bu kurallar sağlandığında SHORT pozisyon açılır.");
         _shortExit = new RuleGroupPanel("Bu kurallar sağlandığında SHORT pozisyon kapanır. Boş bırakırsan, short pozisyon ancak ters (long giriş) sinyaliyle kapanır.");
 
+        _when = new RuleGroupPanel("EĞER bu koşul sağlanıyorsa bu dalın Long/Short kuralları kullanılır; sağlanmıyorsa sıradaki dal denenir.");
+        _baseHints = new[] { _longEntry.Hint, _longExit.Hint, _shortEntry.Hint, _shortExit.Hint };
+
         foreach (var p in new[] { _longEntry, _longExit, _shortEntry, _shortExit })
         {
             p.Dock = DockStyle.Fill;
             p.Changed += (_, _) => { if (_current != null) StrategyStore.Save(_current); };
         }
+        _when.Dock = DockStyle.Fill;
+        _when.Changed += (_, _) =>
+        {
+            if (_current == null) return;
+            StrategyStore.Save(_current);
+            RefreshBranchList();
+        };
+        _whenPage.Controls.Add(_when);
 
         // --- Sağ taraf
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = _tabs;
         AddTab(tabs, "Long Giriş", _longEntry);
         AddTab(tabs, "Long Çıkış", _longExit);
         AddTab(tabs, "Short Giriş", _shortEntry);
         AddTab(tabs, "Short Çıkış", _shortExit);
+
+        // --- Koşul dalları (EĞER / DEĞİLSE EĞER / DEĞİLSE)
+        var branchBar = new Panel { Dock = DockStyle.Top, Height = 165, Padding = new Padding(6, 2, 6, 4) };
+        var branchTitle = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 22,
+            Text = "Koşul dalları (EĞER / DEĞİLSE EĞER / DEĞİLSE) — her mumda yukarıdan aşağı denenir, koşulu sağlanan ilk dalın kuralları kullanılır:"
+        };
+        var branchButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(0, 4, 0, 0) };
+        var btnBranchAdd = FitButton("EĞER Dalı Ekle", 120);
+        _btnBranchDel = FitButton("Dalı Sil", 80);
+        _btnBranchUp = FitButton("▲", 40);
+        _btnBranchDown = FitButton("▼", 40);
+        branchButtons.Controls.Add(btnBranchAdd);
+        branchButtons.Controls.Add(_btnBranchDel);
+        branchButtons.Controls.Add(_btnBranchUp);
+        branchButtons.Controls.Add(_btnBranchDown);
+        branchButtons.Controls.Add(new Label { Text = "Dal adı:", AutoSize = true, Margin = new Padding(12, 9, 3, 0) });
+        _branchName.Margin = new Padding(3, 6, 3, 0);
+        branchButtons.Controls.Add(_branchName);
+        branchButtons.Controls.Add(_closeOnChange);
+        new ToolTip().SetToolTip(_closeOnChange,
+            "Açık: geçerli dal değiştiğinde (ör. trend dalından DEĞİLSE'ye geçince) pozisyon o mumda kapanır,\n" +
+            "aynı mumda yeni işlem açılmaz; sonraki mumdan itibaren yeni dalın giriş kuralları çalışır.\n" +
+            "Kapalı: pozisyon açık kalır ve o an geçerli dalın çıkış kurallarıyla (ya da iz süren stopla) kapanır.");
+        _closeOnChange.CheckedChanged += (_, _) =>
+        {
+            if (_binding || _current == null) return;
+            _current.CloseOnBranchChange = _closeOnChange.Checked;
+            StrategyStore.Save(_current);
+        };
+        branchBar.Controls.Add(_branchList);
+        branchBar.Controls.Add(branchButtons);
+        branchBar.Controls.Add(branchTitle);
+        new ToolTip().SetToolTip(btnBranchAdd,
+            "Koşullu bir dal ekler: EĞER [koşul] sağlanıyorsa bu dalın giriş/çıkış kuralları kullanılır.\n" +
+            "Ör. EĞER ADX > 25 (trend) → EMA kesişimi; DEĞİLSE (yatay piyasa) → RSI ortalamaya dönüş.\n" +
+            "Hiçbir dalın koşulu sağlanmazsa en alttaki DEĞİLSE (ana kurallar) kullanılır.");
+
+        btnBranchAdd.Click += (_, _) => AddBranch();
+        _btnBranchDel.Click += (_, _) => DeleteBranch();
+        _btnBranchUp.Click += (_, _) => MoveBranch(-1);
+        _btnBranchDown.Click += (_, _) => MoveBranch(1);
+        _branchList.SelectedIndexChanged += (_, _) => { if (!_binding) SelectBranch(_branchList.SelectedIndex); };
+        _branchName.TextChanged += (_, _) =>
+        {
+            if (_binding || _current == null || _branchIndex < 0) return;
+            _current.Branches[_branchIndex].Name = _branchName.Text;
+            StrategyStore.Save(_current);
+            RefreshBranchList();
+        };
 
         var bottomHelp = new Label
         {
@@ -340,6 +610,7 @@ public class StrategyEditorForm : Form
         _right.Controls.Add(tabs);
         _right.Controls.Add(_trailing);
         _right.Controls.Add(bottomHelp);
+        _right.Controls.Add(branchBar);
         _right.Controls.Add(topBar);
 
         // --- Sol taraf
@@ -394,12 +665,136 @@ public class StrategyEditorForm : Form
         _loadedName = _current.Name;
         _name.Text = _current.Name;
         SelectedName = _current.Name;
-        _longEntry.Bind(_current.LongEntry);
-        _longExit.Bind(_current.LongExit);
-        _shortEntry.Bind(_current.ShortEntry);
-        _shortExit.Bind(_current.ShortExit);
+        _current.Branches ??= new List<StrategyBranch>();
+        bool wasBinding = _binding;
+        _binding = true;
+        _closeOnChange.Checked = _current.CloseOnBranchChange;
+        _binding = wasBinding;
         _current.Trailing ??= new TrailingStopConfig();
         _trailing.Bind(_current.Trailing);
+        RefreshBranchList();
+        SelectBranch(-1);
+    }
+
+    // ----------------------------------------------------------------- koşul dalları
+
+    private void RefreshBranchList()
+    {
+        if (_current == null) return;
+        bool was = _binding;
+        _binding = true;
+        var br = _current.Branches;
+        var items = new List<string>();
+        for (int i = 0; i < br.Count; i++)
+        {
+            string kw = i == 0 ? "EĞER" : "DEĞİLSE EĞER";
+            string name = string.IsNullOrWhiteSpace(br[i].Name) ? $"Dal {i + 1}" : br[i].Name;
+            string cond = br[i].When == null || br[i].When.IsEmpty ? "(koşul yok — bu dal hiç çalışmaz)" : br[i].When.Describe();
+            items.Add($"{kw}  {cond}   →  {name}");
+        }
+        items.Add(br.Count == 0
+            ? "Ana kurallar (her zaman geçerli). Koşula bağlı farklı kurallar için 'EĞER Dalı Ekle'."
+            : "DEĞİLSE  (hiçbir dal sağlanmazsa)   →  ana kurallar");
+
+        // Yalnızca değişen satırları güncelle: liste titremesin, seçim kaybolmasın
+        if (_branchList.Items.Count != items.Count)
+        {
+            _branchList.Items.Clear();
+            foreach (var t in items) _branchList.Items.Add(t);
+        }
+        else
+            for (int i = 0; i < items.Count; i++)
+                if ((string)_branchList.Items[i] != items[i]) _branchList.Items[i] = items[i];
+
+        _branchList.SelectedIndex = _branchIndex >= 0 && _branchIndex < br.Count ? _branchIndex : items.Count - 1;
+        _binding = was;
+    }
+
+    /// <summary>Listede index. satırı seçer (son satır = ana kurallar) ve kural panellerini o dala bağlar.</summary>
+    private void SelectBranch(int listIndex)
+    {
+        if (_current == null) return;
+        var br = _current.Branches;
+        _branchIndex = listIndex >= 0 && listIndex < br.Count ? listIndex : -1;
+
+        bool was = _binding;
+        _binding = true;
+        if (_branchIndex >= 0)
+        {
+            var b = br[_branchIndex];
+            b.When ??= new RuleGroup();
+            b.LongEntry ??= new RuleGroup();
+            b.LongExit ??= new RuleGroup();
+            b.ShortEntry ??= new RuleGroup();
+            b.ShortExit ??= new RuleGroup();
+            _when.Bind(b.When);
+            _longEntry.Bind(b.LongEntry);
+            _longExit.Bind(b.LongExit);
+            _shortEntry.Bind(b.ShortEntry);
+            _shortExit.Bind(b.ShortExit);
+            _branchName.Text = b.Name;
+            if (!_tabs.TabPages.Contains(_whenPage)) _tabs.TabPages.Insert(0, _whenPage);
+        }
+        else
+        {
+            _longEntry.Bind(_current.LongEntry);
+            _longExit.Bind(_current.LongExit);
+            _shortEntry.Bind(_current.ShortEntry);
+            _shortExit.Bind(_current.ShortExit);
+            _branchName.Text = "";
+            if (_tabs.TabPages.Contains(_whenPage)) _tabs.TabPages.Remove(_whenPage);
+        }
+
+        string prefix = _branchIndex < 0
+            ? (br.Count > 0 ? "DEĞİLSE (hiçbir dal sağlanmazken): " : "")
+            : $"{(string.IsNullOrWhiteSpace(br[_branchIndex].Name) ? $"Dal {_branchIndex + 1}" : br[_branchIndex].Name)} dalı aktifken: ";
+        var panels = new[] { _longEntry, _longExit, _shortEntry, _shortExit };
+        for (int i = 0; i < 4; i++) panels[i].Hint = prefix + _baseHints[i];
+
+        _branchName.Enabled = _btnBranchDel.Enabled = _branchIndex >= 0;
+        _closeOnChange.Enabled = br.Count > 0;
+        _btnBranchUp.Enabled = _branchIndex > 0;
+        _btnBranchDown.Enabled = _branchIndex >= 0 && _branchIndex < br.Count - 1;
+        if (_branchList.SelectedIndex != (_branchIndex >= 0 ? _branchIndex : br.Count))
+            _branchList.SelectedIndex = _branchIndex >= 0 ? _branchIndex : br.Count;
+        _binding = was;
+    }
+
+    private void AddBranch()
+    {
+        if (_current == null) return;
+        var b = new StrategyBranch { Name = $"Dal {_current.Branches.Count + 1}" };
+        _current.Branches.Add(b);
+        StrategyStore.Save(_current);
+        _branchIndex = _current.Branches.Count - 1;
+        RefreshBranchList();
+        SelectBranch(_branchIndex);
+        _tabs.SelectedTab = _whenPage;      // önce EĞER koşulu girilsin
+    }
+
+    private void DeleteBranch()
+    {
+        if (_current == null || _branchIndex < 0) return;
+        var b = _current.Branches[_branchIndex];
+        if (MessageBox.Show(this, $"'{b.Name}' dalı ve içindeki tüm kurallar silinsin mi?", "Onay", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        _current.Branches.RemoveAt(_branchIndex);
+        StrategyStore.Save(_current);
+        _branchIndex = -1;
+        RefreshBranchList();
+        SelectBranch(-1);
+    }
+
+    private void MoveBranch(int delta)
+    {
+        if (_current == null || _branchIndex < 0) return;
+        var br = _current.Branches;
+        int j = _branchIndex + delta;
+        if (j < 0 || j >= br.Count) return;
+        (br[_branchIndex], br[j]) = (br[j], br[_branchIndex]);
+        StrategyStore.Save(_current);
+        _branchIndex = j;
+        RefreshBranchList();
+        SelectBranch(j);
     }
 
     private void PersistName()

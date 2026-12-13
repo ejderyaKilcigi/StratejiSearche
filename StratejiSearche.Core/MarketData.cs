@@ -97,6 +97,7 @@ public class ChartIndicator
     public static List<AreaFill> DefaultFills(IndicatorKind kind) => kind switch
     {
         IndicatorKind.Ichimoku => new() { new AreaFill { From = 2, To = 3, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 25 } },
+        IndicatorKind.AlphaTrend => new() { new AreaFill { From = 0, To = 1, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 25 } },
         _ => new()
     };
 }
@@ -272,6 +273,7 @@ public class MarketWatchSettings
         IndicatorKind.Cci => new[] { -100.0, 100.0 },
         IndicatorKind.Adx => new[] { 25.0 },
         IndicatorKind.Macd or IndicatorKind.Roc => new[] { 0.0 },
+        IndicatorKind.Sott => new[] { 1020.0, 1080.0 },
         _ => Array.Empty<double>()
     };
 }

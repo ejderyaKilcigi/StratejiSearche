@@ -189,6 +189,13 @@ public static class Theme
                 if (c is ListBox lb) lb.BorderStyle = d ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
                 break;
 
+            case TreeView tv:
+                tv.BackColor = d ? DInput : SystemColors.Window;
+                tv.ForeColor = d ? DText : SystemColors.WindowText;
+                tv.LineColor = d ? DText : Color.Gray;
+                tv.BorderStyle = d ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
+                break;
+
             case DataGridView g:
                 StyleGrid(g);
                 break;

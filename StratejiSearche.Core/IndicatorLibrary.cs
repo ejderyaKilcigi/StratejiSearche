@@ -1,7 +1,7 @@
 ﻿namespace StratejiSearche.Core;
 
 /// <summary>Bir operandın tüm mumlar için değer dizisini hesaplar. Hesaplanamayan (ısınma) yerler NaN olur.</summary>
-public static class IndicatorLibrary
+public static partial class IndicatorLibrary
 {
     /// <summary>
     /// Operandın değerleri. Operandın zaman dilimi grafiğinkinden büyükse gösterge birleştirilmiş büyük mumlarda hesaplanır
@@ -195,6 +195,17 @@ public static class IndicatorLibrary
                         r[i] = close[i - p1] == 0 ? double.NaN : (close[i] / close[i - p1] - 1) * 100;
                     return r;
                 }
+
+            case IndicatorKind.Ott:
+            case IndicatorKind.Tott:
+            case IndicatorKind.Sott:
+            case IndicatorKind.Most:
+            case IndicatorKind.PMax:
+            case IndicatorKind.AlphaTrend:
+            case IndicatorKind.TrendMagic:
+            case IndicatorKind.TillsonT3:
+            case IndicatorKind.MavilimW:
+                return ComputeKivanc(o, c);
         }
         return NanArray(n);
     }
@@ -521,4 +532,4 @@ public static class IndicatorLibrary
         }
         return r;
     }
-}
+}

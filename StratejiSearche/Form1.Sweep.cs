@@ -179,6 +179,7 @@ public partial class Form1
     private static (double From, double To, double Step) DefaultRange(SweepSlot s)
     {
         if (s.IsStopLoss) return (1, 6, 1);
+        if (s.Choices != null) return (s.Min, s.Max, 1);   // seçim (ör. MA tipi): tüm seçenekler
         double cur = s.Current;
         if (s.Integer)
         {
@@ -365,4 +366,4 @@ public partial class Form1
         MessageBox.Show($"'{def.Name}' kaydedildi ve seçildi.\n\n{r.ParamsText}\n\n" +
                         "'Testi Çalıştır' ile tüm veride grafik üzerinde görebilirsin.");
     }
-}
+}

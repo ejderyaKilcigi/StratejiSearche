@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace StratejiSearche.Core;
 
+/// <param name="Group">StrategyDefinition.RootGroups() sırasındaki kök grup.</param>
+/// <param name="Cond">O kök grubun AllConditions() sırasındaki koşul (iç içe gruplar dahil).</param>
 public record SlotTarget(int Group, int Cond, int Side, int Param);
 
 /// <summary>Taranabilir bir parametre. Aynı değere sahip parametreler tek slotta birleştirilir (ör. long ve short girişteki EMA 20).</summary>
@@ -16,6 +18,8 @@ public class SweepSlot
     public double Min { get; set; }
     public double Max { get; set; }
     public bool Integer { get; set; }
+    /// <summary>Seçim parametresi ise seçeneklerin adları (değer = sıra no), ör. MA tipi.</summary>
+    public string[]? Choices { get; set; }
     public bool IsStopLoss { get; set; }
     /// <summary>Stratejinin iz süren stop mesafesi (% ya da ATR çarpanı).</summary>
     public bool IsTrailing { get; set; }
@@ -57,16 +61,12 @@ public static class ParameterSweep
 {
     public const int MaxCombinations = 5000;
 
-    private static readonly string[] GroupNames = { "Long Giriş", "Long Çıkış", "Short Giriş", "Short Çıkış" };
-    private static readonly string[] GroupAbbr = { "LG", "LÇ", "SG", "SÇ" };
+    /// <summary>RootGroups() sırasındaki g. kök grup (0-3 ana kurallar, sonrası dallar).</summary>
+    public static RuleGroup GroupOf(StrategyDefinition d, int g) => d.RootGroups().ElementAt(g).Group;
 
-    public static RuleGroup GroupOf(StrategyDefinition d, int g) => g switch
-    {
-        0 => d.LongEntry,
-        1 => d.LongExit,
-        2 => d.ShortEntry,
-        _ => d.ShortExit
-    };
+    /// <summary>Hedefin gösterdiği koşul (iç içe gruplar ve dallar dahil).</summary>
+    public static Condition ConditionOf(StrategyDefinition d, SlotTarget t) =>
+        GroupOf(d, t.Group).AllConditions().ElementAt(t.Cond);
 
     public static StrategyDefinition Clone(StrategyDefinition def) =>
         JsonSerializer.Deserialize<StrategyDefinition>(JsonSerializer.Serialize(def))!;
@@ -76,12 +76,15 @@ public static class ParameterSweep
         var slots = new List<SweepSlot>();
         var byKey = new Dictionary<string, SweepSlot>();
 
-        for (int g = 0; g < 4; g++)
+        var roots = def.RootGroups().ToList();
+        for (int g = 0; g < roots.Count; g++)
         {
-            var group = GroupOf(def, g);
-            for (int ci = 0; ci < group.Conditions.Count; ci++)
+            var (groupName, groupAbbr, group) = roots[g];
+            if (group == null) continue;
+            var conds = group.AllConditions().ToList();
+            for (int ci = 0; ci < conds.Count; ci++)
             {
-                var cond = group.Conditions[ci];
+                var cond = conds[ci];
                 for (int side = 0; side < 2; side++)
                 {
                     var o = side == 0 ? cond.Left : cond.Right;
@@ -91,7 +94,7 @@ public static class ParameterSweep
                     {
                         var pi = info.Params[p];
                         string key = string.Create(CultureInfo.InvariantCulture,
-                            $"{o.Kind}|{p}|{o.P1}|{o.P2}|{o.P3}");
+                            $"{o.Kind}|{p}|{o.P1}|{o.P2}|{o.P3}|{o.P4}");
                         var target = new SlotTarget(g, ci, side, p);
 
                         if (byKey.TryGetValue(key, out var existing))
@@ -103,12 +106,14 @@ public static class ParameterSweep
                         string sideName = side == 0 ? "Sol" : "Sağ";
                         var slot = new SweepSlot
                         {
-                            BaseLabel = $"{GroupNames[g]} #{ci + 1} {sideName}: {o.Describe()} → {pi.Name}",
-                            Short = $"{GroupAbbr[g]}#{ci + 1} {sideName} {info.Name}.{pi.Name}",
+                            BaseLabel = $"{groupName} #{ci + 1} {sideName}: {o.Describe()} → {pi.Name}"
+                                        + (pi.Choices != null ? " (" + string.Join(", ", pi.Choices.Select((ch, k) => $"{k}={ch}")) + ")" : ""),
+                            Short = $"{groupAbbr}#{ci + 1} {sideName} {info.Name}.{pi.Name}",
                             Current = o.GetParam(p),
                             Min = pi.Min,
                             Max = pi.Max,
-                            Integer = pi.Integer
+                            Integer = pi.Integer,
+                            Choices = pi.Choices
                         };
                         slot.Targets.Add(target);
                         byKey[key] = slot;
@@ -179,7 +184,7 @@ public static class ParameterSweep
             }
             foreach (var t in slot.Targets)
             {
-                var cond = GroupOf(d, t.Group).Conditions[t.Cond];
+                var cond = ConditionOf(d, t);
                 var operand = t.Side == 0 ? cond.Left : cond.Right;
                 operand.SetParam(t.Param, v);
             }

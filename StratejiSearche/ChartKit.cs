@@ -64,7 +64,7 @@ public static class ChartKit
     public static readonly ScottPlot.Color GuideColor = ScottPlot.Color.FromHex("#888888");
 
     public static readonly string[] PanelOrder =
-        { "price", "vol", "obv", "rsi", "mfi", "stoch", "willr", "cci", "macd", "adx", "roc", "atr", "stdir" };
+        { "price", "vol", "obv", "rsi", "mfi", "stoch", "sott", "willr", "cci", "macd", "adx", "roc", "atr", "stdir", "kdir" };
 
     /// <summary>
     /// İşlem çizgileri (giriş→çıkış, kârlı yeşil / zararlı kırmızı) ve giriş/çıkış işaretleri.
@@ -116,8 +116,12 @@ public static class ChartKit
     {
         IndicatorKind.Price or IndicatorKind.Sma or IndicatorKind.Ema or IndicatorKind.Bollinger
             or IndicatorKind.Wma or IndicatorKind.Vwap or IndicatorKind.ParabolicSar
-            or IndicatorKind.Ichimoku or IndicatorKind.Donchian => "price",
+            or IndicatorKind.Ichimoku or IndicatorKind.Donchian
+            or IndicatorKind.Tott or IndicatorKind.AlphaTrend or IndicatorKind.TillsonT3 or IndicatorKind.MavilimW => "price",
         IndicatorKind.Supertrend => output == 1 ? "stdir" : "price",
+        IndicatorKind.Ott or IndicatorKind.Most or IndicatorKind.PMax => output == 2 ? "kdir" : "price",
+        IndicatorKind.TrendMagic => output == 1 ? "kdir" : "price",
+        IndicatorKind.Sott => "sott",
         IndicatorKind.Volume => "vol",
         IndicatorKind.Rsi => "rsi",
         IndicatorKind.Stochastic => "stoch",
@@ -146,18 +150,19 @@ public static class ChartKit
         "obv" => "OBV",
         "roc" => "ROC %",
         "stdir" => "Supertrend yönü",
+        "kdir" => "Trend yönü (OTT / MOST / PMax / Trend Magic)",
+        "sott" => "Stochastic OTT",
         _ => "Fiyat"
     };
 
     public static IEnumerable<(Operand Op, Operand Other)> OperandPairs(StrategyDefinition def)
     {
-        var groups = new[] { def.LongEntry, def.LongExit, def.ShortEntry, def.ShortExit };
-        foreach (var g in groups)
-            foreach (var c in g.Conditions)
-            {
-                yield return (c.Left, c.Right);
-                yield return (c.Right, c.Left);
-            }
+        // dallar (EĞER / DEĞİLSE EĞER) ve iç içe gruplar dahil tüm koşullar
+        foreach (var c in def.AllConditions())
+        {
+            yield return (c.Left, c.Right);
+            yield return (c.Right, c.Left);
+        }
     }
 
     public static ChartPanel CreatePanel(string key)
@@ -165,7 +170,7 @@ public static class ChartKit
         var panel = new ChartPanel { Key = key, Title = PanelTitle(key) };
         if (key is "rsi" or "stoch" or "mfi") { panel.FixedMin = 0; panel.FixedMax = 100; }
         if (key is "willr") { panel.FixedMin = -100; panel.FixedMax = 0; }
-        if (key is "stdir") { panel.FixedMin = -1.2; panel.FixedMax = 1.2; }
+        if (key is "stdir" or "kdir") { panel.FixedMin = -1.2; panel.FixedMax = 1.2; }
         return panel;
     }
 
@@ -175,13 +180,18 @@ public static class ChartKit
     /// </summary>
     public static List<Operand> ExpandForChart(Operand op)
     {
-        Operand O(int k) => Operand.Of(op.Kind, op.P1, op.P2, op.P3, k);
+        Operand O(int k) => Operand.Of(op.Kind, op.P1, op.P2, op.P3, k, op.P4);
         return op.Kind switch
         {
             IndicatorKind.Bollinger or IndicatorKind.Donchian or IndicatorKind.Adx => new() { O(0), O(1), O(2) },
             IndicatorKind.Macd or IndicatorKind.Stochastic => new() { O(0), O(1) },
             IndicatorKind.Ichimoku => new() { O(0), O(1), O(2), O(3) },
             IndicatorKind.Supertrend => op.Output == 1 ? new() { O(0), O(1) } : new() { O(0) },
+            // OTT/MOST/PMax: çizgi + ortalama; yön paneli sadece yön çıktısı seçildiyse
+            IndicatorKind.Ott or IndicatorKind.Most or IndicatorKind.PMax => op.Output == 2 ? new() { O(0), O(1), O(2) } : new() { O(0), O(1) },
+            IndicatorKind.Tott => new() { O(0), O(1), O(2) },
+            IndicatorKind.Sott or IndicatorKind.AlphaTrend => new() { O(0), O(1) },
+            IndicatorKind.TrendMagic => op.Output == 1 ? new() { O(0), O(1) } : new() { O(0) },
             _ => new() { op }
         };
     }
@@ -191,9 +201,7 @@ public static class ChartKit
     {
         if (ExpandForChart(op).Count <= 1) return op.Describe();
         var info = IndicatorCatalog.Get(op.Kind);
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        string args = string.Join(",", Enumerable.Range(0, info.Params.Length).Select(i => op.GetParam(i).ToString("0.##", inv)));
-        return $"{info.Name}({args})";
+        return $"{info.Name}({op.ArgsText()})";
     }
 
     public static ScottPlot.Color DefaultColor(int index) => SeriesPalette[index % SeriesPalette.Length];
