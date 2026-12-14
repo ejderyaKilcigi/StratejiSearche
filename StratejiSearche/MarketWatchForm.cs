@@ -83,7 +83,7 @@ public partial class MarketWatchForm : Form
     public MarketWatchForm()
     {
         _instance = this;
-        Text = "Piyasa Takibi";
+        Text = $"Piyasa Takibi  ·  StratejiSearche v{UpdateService.CurrentVersionText}";
         Font = new Font("Segoe UI", 9F);
         Size = new Size(1500, 900);
         StartPosition = FormStartPosition.CenterScreen;
