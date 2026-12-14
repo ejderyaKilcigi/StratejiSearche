@@ -59,7 +59,7 @@ public class SweepResult
 
 public static class ParameterSweep
 {
-    public const int MaxCombinations = 5000;
+    public const int MaxCombinations = 10_000;
 
     /// <summary>RootGroups() sırasındaki g. kök grup (0-3 ana kurallar, sonrası dallar).</summary>
     public static RuleGroup GroupOf(StrategyDefinition d, int g) => d.RootGroups().ElementAt(g).Group;
