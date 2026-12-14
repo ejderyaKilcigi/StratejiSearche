@@ -8,7 +8,8 @@ namespace StratejiSearche;
 /// Piyasa Takibi: stratejiden bağımsız, istenen coin ve göstergelerle canlı grafik.
 /// Üstte sembol / zaman dilimi / göstergeler, ortada fiyat grafiği ve osilatör panelleri,
 /// sağda gruplu izleme listesi (son fiyat, 24s değişim) ve seçili sembolün özeti.
-/// Sadece herkese açık Binance verisi okunur; emir gönderilmez.
+/// Kripto çiftleri Binance'ten, Borsa İstanbul ve yabancı borsa hisseleri Yahoo Finance'ten,
+/// piyasa hakimiyeti (BTC.D, USDT.D) CoinGecko'dan okunur. Sadece herkese açık veri; emir gönderilmez.
 /// </summary>
 public partial class MarketWatchForm : Form
 {
@@ -38,7 +39,7 @@ public partial class MarketWatchForm : Form
 
     private readonly MarketWatchSettings _settings = MarketWatchSettings.Load();
     private readonly CandleRepository _repo = new(new BinanceDataService());
-    private readonly ILiveCandleSource _live = new BinanceLiveCandleSource();
+    private readonly AssetDataService _assets = new();
     private readonly MarketDataService _market = new();
 
     // ---- veri
@@ -50,12 +51,17 @@ public partial class MarketWatchForm : Form
     private readonly Dictionary<string, MarketTicker> _tickers = new();
 
     // ---- kontroller
-    private readonly TextBox _txtSymbol = new() { Width = 120, CharacterCasing = CharacterCasing.Upper };
+    private readonly TextBox _txtSymbol = new() { Width = 170, CharacterCasing = CharacterCasing.Upper, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold) };
     private readonly FlowLayoutPanel _intervalBar = new() { AutoSize = true, WrapContents = false, Margin = new Padding(8, 0, 0, 0) };
     private readonly NumericUpDown _numBars = new() { Minimum = 30, Maximum = 3000, Increment = 50, Width = 70 };
     private readonly CheckBox _chkFollow = new() { Text = "Canlı takip", Checked = true, AutoSize = true, Margin = new Padding(8, 8, 3, 0) };
     private readonly Label _lblStatus = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(10, 8, 3, 0) };
-    private readonly Label _lblHeader = new() { Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 5, 0, 0), Font = new Font("Segoe UI", 9.5F) };
+    // grafiğin üstündeki başlık: açık varlık büyük ve kalın yazılır, yanında son fiyat ve adı
+    private readonly FlowLayoutPanel _headerBar = new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6, 4, 6, 2) };
+    private readonly Label _lblBigSymbol = new() { AutoSize = true, Font = new Font("Segoe UI", 22F, FontStyle.Bold), Margin = new Padding(2, 0, 10, 0) };
+    private readonly Label _lblBigPrice = new() { AutoSize = true, Font = new Font("Segoe UI", 18F, FontStyle.Bold), Margin = new Padding(0, 5, 12, 0) };
+    private readonly Label _lblAssetName = new() { AutoSize = true, Font = new Font("Segoe UI", 10.5F), Margin = new Padding(0, 14, 16, 0) };
+    private readonly Label _lblHeader = new() { AutoSize = true, Font = new Font("Segoe UI", 9.5F), Margin = new Padding(0, 15, 0, 0) };
 
     private readonly TableLayoutPanel _chartLayout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1 };
     private readonly ScottPlot.WinForms.FormsPlot _plot = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -94,9 +100,12 @@ public partial class MarketWatchForm : Form
         Theme.Attach(this);
         Theme.Changed += OnThemeChanged;
 
+        _settingText = true;
         _txtSymbol.Text = _settings.Symbol;
+        _settingText = false;
         _numBars.Value = Math.Clamp(_settings.VisibleBars, (int)_numBars.Minimum, (int)_numBars.Maximum);
         RebuildWatchlist();
+        UpdateHeaderTitle();
         HighlightInterval();
         UpdateToolButtons();
         UpdateWalletViews();
@@ -107,6 +116,8 @@ public partial class MarketWatchForm : Form
 
         Shown += async (_, _) =>
         {
+            // Binance çift listesi: öneriler ve sembolün kaynağını (Binance / hisse) ayırmak için
+            try { await AssetCatalog.EnsureBinanceSymbolsAsync(); } catch { /* yoksa ad kalıbına göre ayrılır */ }
             await LoadChartAsync();
             await PollTickersAsync();
             _chartTimer.Start();
@@ -174,12 +185,7 @@ public partial class MarketWatchForm : Form
         top.Controls.Add(_lblStatus);
 
         _txtSymbol.Margin = new Padding(3, 5, 3, 3);
-        _txtSymbol.KeyDown += async (_, e) =>
-        {
-            if (e.KeyCode != Keys.Enter) return;
-            e.SuppressKeyPress = true;
-            await OpenSymbolAsync(_txtSymbol.Text);
-        };
+        SetupSymbolSuggestions();
         btnGo.Click += async (_, _) => await OpenSymbolAsync(_txtSymbol.Text);
         btnInd.Click += (_, _) => EditIndicators();
         _numBars.ValueChanged += (_, _) => { _chkFollow.Checked = true; Redraw(); };
@@ -193,7 +199,8 @@ public partial class MarketWatchForm : Form
         BuildDrawBar();
         chartHost.Controls.Add(_chartLayout);
         chartHost.Controls.Add(_drawBar);
-        chartHost.Controls.Add(_lblHeader);
+        _headerBar.Controls.AddRange(new Control[] { _lblBigSymbol, _lblBigPrice, _lblAssetName, _lblHeader });
+        chartHost.Controls.Add(_headerBar);
 
         // ---- sağ panel: izleme listesi + detay
         var listBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Padding = new Padding(4, 4, 4, 2) };
@@ -305,6 +312,7 @@ public partial class MarketWatchForm : Form
         UpdateToolButtons();
         RefreshTickerCells();
         UpdateWalletViews();
+        UpdateHeaderTitle();
         Redraw();
     }
 
@@ -316,10 +324,13 @@ public partial class MarketWatchForm : Form
     {
         symbol = symbol.Trim().ToUpperInvariant();
         if (symbol.Length == 0) return;
-        _txtSymbol.Text = symbol;
-        if (symbol == _settings.Symbol && _closed.Count > 0) { UpdateDetail(); return; }
+        _settingText = true;
+        try { _txtSymbol.Text = symbol; } finally { _settingText = false; }
+        HideSuggestions();
+        if (symbol == _settings.Symbol && (_closed.Count > 0 || _liveBar != null)) { UpdateDetail(); return; }
         _settings.Symbol = symbol;
         SelectRow(symbol);
+        UpdateHeaderTitle();
         await LoadChartAsync();
     }
 
@@ -330,15 +341,17 @@ public partial class MarketWatchForm : Form
         var span = Span;
         int bars = (int)_numBars.Value + IndicatorWarmup;
         _lblStatus.Text = $"{symbol} {interval} yükleniyor...";
+        _statusNote = StatusNoteFor(symbol);
         _lblStatus.ForeColor = Theme.Muted;
         try
         {
             var start = DateTime.UtcNow - TimeSpan.FromTicks(span.Ticks * bars);
-            var history = await _repo.GetCandlesAsync(symbol, interval, start);
+            var source = AssetCatalog.Classify(symbol);
+            var history = await _assets.GetHistoryAsync(_repo, symbol, interval, start);
             if (version != _loadVersion) return;   // bu arada başka sembol seçildi
-            if (history.Count == 0)
+            if (history.Count == 0 && source == AssetSource.Binance)
             {
-                ShowError($"{symbol} için veri bulunamadı. Sembol adı doğru mu? (ör. BTCUSDT)");
+                ShowError($"{symbol} için veri bulunamadı. Sembol adı doğru mu? (ör. BTCUSDT, THYAO.IS, AAPL, BTC.D)");
                 return;
             }
             _closed = history;
@@ -347,6 +360,13 @@ public partial class MarketWatchForm : Form
             _dataInterval = interval;
             _chkFollow.Checked = true;
             await PollChartAsync(force: true);
+            if (version != _loadVersion) return;
+            if (_closed.Count == 0 && _liveBar == null)
+            {
+                ShowError($"{symbol} için veri bulunamadı. Sembol adı doğru mu? (ör. BTCUSDT, THYAO.IS, AAPL, BTC.D)");
+                return;
+            }
+            UpdateHeaderTitle();
             UpdateDetail();
         }
         catch (Exception ex)
@@ -359,7 +379,7 @@ public partial class MarketWatchForm : Form
     private async Task PollChartAsync(bool force = false)
     {
         if (_chartBusy && !force) return;
-        if (_closed.Count == 0) return;
+        if (_dataSymbol.Length == 0) return;
         // Başka bir sembol yüklenirken eski veriye yeni sembolün mumlarını karıştırma
         if (_dataSymbol != _settings.Symbol || _dataInterval != _settings.Interval) return;
         _chartBusy = true;
@@ -367,13 +387,15 @@ public partial class MarketWatchForm : Form
         try
         {
             var span = Span;
-            var from = _closed[^1].OpenTime + span;
             string symbol = _dataSymbol, interval = _dataInterval;
-            var fresh = await _live.GetSinceAsync(symbol, interval, span, from, CancellationToken.None);
+            var lastOpen = _closed.Count > 0 ? _closed[^1].OpenTime : DateTime.MinValue;
+            // geçmişi olmayan kaynak (ör. yeni başlayan hakimiyet kaydı): gösterilecek kadar geriden iste
+            var from = _closed.Count > 0 ? lastOpen + span : DateTime.UtcNow - TimeSpan.FromTicks(span.Ticks * ((int)_numBars.Value + IndicatorWarmup));
+            var fresh = await _assets.GetSinceAsync(symbol, interval, span, from, CancellationToken.None);
             if (version != _loadVersion || symbol != _dataSymbol || interval != _dataInterval) return;
 
             var now = DateTime.UtcNow;
-            fresh = fresh.Where(c => c.OpenTime > _closed[^1].OpenTime).OrderBy(c => c.OpenTime).ToList();
+            fresh = fresh.Where(c => c.OpenTime > lastOpen).OrderBy(c => c.OpenTime).ToList();
             _liveBar = null;
             for (int i = 0; i < fresh.Count; i++)
             {
@@ -384,8 +406,11 @@ public partial class MarketWatchForm : Form
             int keep = (int)_numBars.Maximum + IndicatorWarmup;
             if (_closed.Count > keep) _closed.RemoveRange(0, _closed.Count - keep);
 
-            _lblStatus.Text = $"Güncellendi {DateTime.Now:HH:mm:ss}";
-            _lblStatus.ForeColor = Theme.Muted;
+            if (_closed.Count > 0 || _liveBar != null)
+            {
+                _lblStatus.Text = $"Güncellendi {DateTime.Now:HH:mm:ss}" + (_statusNote.Length > 0 ? "  ·  " + _statusNote : "");
+                _lblStatus.ForeColor = Theme.Muted;
+            }
             Redraw();
         }
         catch (Exception ex)
@@ -405,7 +430,7 @@ public partial class MarketWatchForm : Form
 
     private void Redraw()
     {
-        if (_closed.Count == 0) return;
+        if (_closed.Count == 0 && _liveBar == null) return;
         // Kullanıcı grafiği sürüklerken yeniden çizme (görünüm zıplamasın); fare bırakılınca çizilir
         if (Control.MouseButtons != MouseButtons.None &&
             _chartLayout.ClientRectangle.Contains(_chartLayout.PointToClient(Control.MousePosition)))
@@ -479,8 +504,9 @@ public partial class MarketWatchForm : Form
         // ---- başlık satırı (son mumun OHLC değerleri)
         decimal chg = last.Close - (candles.Count > 1 ? candles[^2].Close : last.Open);
         decimal chgPct = candles.Count > 1 && candles[^2].Close != 0 ? chg / candles[^2].Close * 100 : 0;
-        _lblHeader.Text = $"{_settings.Symbol} · {_settings.Interval} · Binance     " +
-                          $"A {FormatPrice(last.Open)}   Y {FormatPrice(last.High)}   D {FormatPrice(last.Low)}   K {FormatPrice(last.Close)}   " +
+        _lblBigPrice.Text = FormatPrice(last.Close);
+        _lblBigPrice.ForeColor = chg >= 0 ? Theme.Positive : Theme.Negative;
+        _lblHeader.Text = $"A {FormatPrice(last.Open)}   Y {FormatPrice(last.High)}   D {FormatPrice(last.Low)}   K {FormatPrice(last.Close)}   " +
                           $"{(chg >= 0 ? "+" : "")}{FormatPrice(chg)} ({(chg >= 0 ? "+" : "")}{chgPct:0.00}%)" +
                           (_liveBar != null ? "   · son mum devam ediyor" : "");
         _lblHeader.ForeColor = chg >= 0 ? Theme.Positive : Theme.Negative;
@@ -909,6 +935,7 @@ public partial class MarketWatchForm : Form
     {
         string s = _settings.Symbol;
         _detSymbol.Text = s;
+        _detSub.Text = SourceDescription(s);
         UpdateWalletDetail();
         if (!_tickers.TryGetValue(s, out var t))
         {
@@ -923,6 +950,20 @@ public partial class MarketWatchForm : Form
         _detChange.Text = $"{(t.PriceChange > 0 ? "+" : "")}{FormatPrice(t.PriceChange)}   {(t.PriceChangePercent > 0 ? "+" : "")}{t.PriceChangePercent:0.00}%  (24s)";
         _detChange.ForeColor = color;
         _detRange.Text = $"24s en yüksek: {FormatPrice(t.HighPrice)}    en düşük: {FormatPrice(t.LowPrice)}";
+        if (AssetCatalog.Classify(s) == AssetSource.Dominance)
+        {
+            _detRange.Text = $"24s en yüksek: %{t.HighPrice:0.00}    en düşük: %{t.LowPrice:0.00}";
+            var since = _assets.Dominance.HistoryStart(s);
+            _detVol.Text = since == null ? "" : $"Yerel kayıt başlangıcı: {since.Value.ToLocalTime():dd.MM.yyyy HH:mm}";
+            return;
+        }
+        if (AssetCatalog.Classify(s) == AssetSource.Yahoo)
+        {
+            _detChange.Text = $"{(t.PriceChange > 0 ? "+" : "")}{FormatPrice(t.PriceChange)}   {(t.PriceChangePercent > 0 ? "+" : "")}{t.PriceChangePercent:0.00}%  (günlük)";
+            _detRange.Text = $"Gün içi en yüksek: {FormatPrice(t.HighPrice)}    en düşük: {FormatPrice(t.LowPrice)}";
+            _detVol.Text = $"Günlük hacim: {t.Volume.ToString("#,0", CultureInfo.CurrentCulture)}";
+            return;
+        }
         _detVol.Text = $"24s hacim: {t.Volume.ToString("#,0.##", CultureInfo.CurrentCulture)}  (karşı varlık: {t.QuoteVolume.ToString("#,0", CultureInfo.CurrentCulture)})";
     }
 
@@ -941,7 +982,7 @@ public partial class MarketWatchForm : Form
         var group = SelectedGroup();
         if (group.Symbols.Contains(sym)) { _lblStatus.Text = $"{sym} zaten '{group.Name}' grubunda."; return; }
         var t = await _market.GetTickerAsync(sym);
-        if (t == null) { ShowError($"{sym} Binance'te bulunamadı."); return; }
+        if (t == null) { ShowError($"{sym} için fiyat bulunamadı ({AssetCatalog.SourceName(AssetCatalog.Classify(sym))})."); return; }
         _tickers[sym] = t;
         group.Symbols.Add(sym);
         _settings.Save();

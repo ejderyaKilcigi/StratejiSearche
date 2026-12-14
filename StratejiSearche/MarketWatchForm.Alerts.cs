@@ -17,7 +17,7 @@ public partial class MarketWatchForm
     private AlertListForm? _alertList;
     private Button _btnAlerts = null!;
     private double? _rightClickPrice;
-    private readonly BinanceDataService _alertData = new();
+    private readonly AssetDataService _alertData = new();
 
     internal IReadOnlyList<PriceAlert> Alerts => _alerts;
     internal string CurrentSymbol => _settings.Symbol;

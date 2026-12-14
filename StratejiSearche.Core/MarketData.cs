@@ -17,11 +17,34 @@ public class MarketDataService
         Timeout = TimeSpan.FromSeconds(20)
     };
 
-    /// <summary>Birden fazla sembolün 24s özeti. Geçersiz semboller sessizce atlanır.</summary>
+    private readonly YahooFinanceService _yahoo = new();
+    private readonly Lazy<DominanceService> _dominance = new(() => new DominanceService());
+
+    /// <summary>
+    /// Birden fazla sembolün özeti. Binance çiftleri tek istekle, Yahoo Finance hisseleri ve
+    /// hakimiyet (BTC.D...) değerleri kendi kaynaklarından alınır. Geçersiz semboller sessizce atlanır.
+    /// </summary>
     public async Task<List<MarketTicker>> GetTickersAsync(IReadOnlyCollection<string> symbols, CancellationToken ct = default)
     {
-        if (symbols.Count == 0) return new();
-        var list = symbols.Select(s => s.Trim().ToUpperInvariant()).Distinct().ToList();
+        var all = symbols.Select(s => s.Trim().ToUpperInvariant()).Where(s => s.Length > 0).Distinct().ToList();
+        var bySource = all.ToLookup(AssetCatalog.Classify);
+        var others = bySource[AssetSource.Yahoo].Concat(bySource[AssetSource.Dominance]).ToList();
+        var binanceTask = GetBinanceTickersAsync(bySource[AssetSource.Binance].ToList(), ct);
+        var otherTasks = others.Select(s => SafeTickerAsync(s, ct)).ToList();
+        var result = await binanceTask;
+        foreach (var t in await Task.WhenAll(otherTasks)) if (t != null) result.Add(t);
+        return result;
+    }
+
+    private async Task<MarketTicker?> SafeTickerAsync(string symbol, CancellationToken ct)
+    {
+        try { return await GetTickerAsync(symbol, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { return null; }
+    }
+
+    private async Task<List<MarketTicker>> GetBinanceTickersAsync(List<string> list, CancellationToken ct)
+    {
+        if (list.Count == 0) return new();
         string json = JsonSerializer.Serialize(list);
         using var resp = await Http.GetAsync("/api/v3/ticker/24hr?symbols=" + Uri.EscapeDataString(json), ct);
         if (resp.IsSuccessStatusCode)
@@ -45,9 +68,15 @@ public class MarketDataService
         return ParseTickers(await resp.Content.ReadAsStringAsync(ct));
     }
 
-    /// <summary>Tek sembolün 24s özeti; sembol yoksa null.</summary>
+    /// <summary>Tek sembolün özeti (kaynağına göre); sembol yoksa null.</summary>
     public async Task<MarketTicker?> GetTickerAsync(string symbol, CancellationToken ct = default)
     {
+        symbol = symbol.Trim().ToUpperInvariant();
+        switch (AssetCatalog.Classify(symbol))
+        {
+            case AssetSource.Yahoo: return await _yahoo.GetTickerAsync(symbol, ct);
+            case AssetSource.Dominance: return await _dominance.Value.GetTickerAsync(symbol, ct);
+        }
         using var resp = await Http.GetAsync("/api/v3/ticker/24hr?symbol=" + Uri.EscapeDataString(symbol.Trim().ToUpperInvariant()), ct);
         if (!resp.IsSuccessStatusCode) return null;
         return ParseTickers("[" + await resp.Content.ReadAsStringAsync(ct) + "]").FirstOrDefault();

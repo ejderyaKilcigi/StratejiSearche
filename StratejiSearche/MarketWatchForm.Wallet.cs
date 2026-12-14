@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using StratejiSearche.Core;
 
 namespace StratejiSearche;
@@ -47,6 +47,8 @@ public partial class MarketWatchForm
     /// <summary>Sembol Binance'te var mı? Varsa fiyatı da hemen alınır (cüzdan beklemeden dolsun).</summary>
     internal async Task<bool> EnsureSymbolAsync(string symbol)
     {
+        // cüzdan USDT bazlı kripto içindir: hisse / hakimiyet sembolleri eklenmez
+        if (AssetCatalog.Classify(symbol) != AssetSource.Binance) return false;
         if (_tickers.ContainsKey(symbol)) return true;
         try
         {

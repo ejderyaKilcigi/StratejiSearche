@@ -151,7 +151,9 @@ public partial class Form1
             case 1:
                 var ws = MarketWatchSettings.Load();
                 return ws.Groups.SelectMany(g => g.Symbols).Select(s => s.Trim().ToUpperInvariant())
-                    .Where(s => s.Length > 0).Distinct().ToList();
+                    .Where(s => s.Length > 0)
+                    .Where(s => AssetCatalog.Classify(s) == AssetSource.Binance)   // hisse / hakimiyet sembolleri taranmaz
+                    .Distinct().ToList();
             default:
                 return MultiCoinScan.ParseSymbols(txtMcSymbols.Text);
         }
