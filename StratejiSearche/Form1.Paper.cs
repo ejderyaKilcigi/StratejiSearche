@@ -28,26 +28,39 @@ public partial class Form1
     {
         var tab = new TabPage("Paper Trading");
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
-        btnPaperStart = new Button { Text = "Başlat", Width = 100, Height = 30 };
-        btnPaperStop = new Button { Text = "Durdur", Width = 100, Height = 30, Enabled = false };
-        numPaperCapital = new NumericUpDown { Minimum = 100, Maximum = 100_000_000, Value = 10_000, Increment = 1000, Width = 100, ThousandsSeparator = true };
-        var btnLogs = new Button { Text = "Günlük klasörü", Width = 120, Height = 30 };
-        var btnTelegram = new Button { Text = "Telegram...", Width = 100, Height = 30 };
+        // 1. satır: oturum (başlat / durdur / sanal bakiye)
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 6, 6, 0) };
+        btnPaperStart = MarketWatchForm.AutoButton("▶ Başlat");
+        btnPaperStop = MarketWatchForm.AutoButton("■ Durdur");
+        btnPaperStop.Enabled = false;
+        numPaperCapital = new NumericUpDown { Minimum = 100, Maximum = 100_000_000, Value = 10_000, Increment = 1000, Width = 100, ThousandsSeparator = true, Margin = new Padding(3, 6, 3, 3) };
         top.Controls.Add(btnPaperStart);
         top.Controls.Add(btnPaperStop);
-        top.Controls.Add(new Label { Text = "Sanal bakiye (USDT):", AutoSize = true, Margin = new Padding(12, 8, 3, 0) });
+        top.Controls.Add(new Label { Text = "Sanal bakiye (USDT):", AutoSize = true, Margin = new Padding(12, 9, 3, 0) });
         top.Controls.Add(numPaperCapital);
-        top.Controls.Add(btnLogs);
-        top.Controls.Add(btnTelegram);
-        AddTestnetControls(top);
         top.Controls.Add(new Label
         {
             AutoSize = true,
             ForeColor = Theme.Muted,
-            Margin = new Padding(12, 8, 3, 0),
-            Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Testnet ya da Canlı kutusu işaretli değilse hiçbir emir gönderilmez."
+            Margin = new Padding(12, 9, 3, 0),
+            Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Telegram ve günlük klasörü: ⚙ Ayarlar."
         });
+
+        // 2. satır: borsaya emir (testnet / canlı hesap / acil kapat) ayrı bir kutuda
+        var orders = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0), Padding = new Padding(0, 2, 0, 2) };
+        AddTestnetControls(orders);
+        orders.Controls.Add(new Label
+        {
+            AutoSize = true,
+            ForeColor = Theme.Muted,
+            Margin = new Padding(12, 9, 3, 0),
+            Text = "İkisi de işaretli değilse hiçbir emir gönderilmez."
+        });
+        var ordersBox = new GroupBox { Text = "Borsaya emir", Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 2, 6, 4) };
+        orders.Dock = DockStyle.Fill;
+        ordersBox.Controls.Add(orders);
+        var ordersHost = new Panel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 2, 8, 4) };
+        ordersHost.Controls.Add(ordersBox);
 
         lblPaperStatus = new Label
         {
@@ -102,22 +115,11 @@ public partial class Form1
 
         tab.Controls.Add(main);
         tab.Controls.Add(lblPaperStatus);
+        tab.Controls.Add(ordersHost);
         tab.Controls.Add(top);
 
         btnPaperStart.Click += async (_, _) => await StartPaperAsync();
         btnPaperStop.Click += async (_, _) => await StopPaperAsync();
-        btnLogs.Click += (_, _) =>
-        {
-            Directory.CreateDirectory(PaperTradingRunner.LogFolder);
-            Process.Start(new ProcessStartInfo { FileName = PaperTradingRunner.LogFolder, UseShellExecute = true });
-        };
-        btnTelegram.Click += (_, _) =>
-        {
-            using var dlg = new TelegramSettingsForm();
-            if (dlg.ShowDialog(this) == DialogResult.OK && _paper != null)
-                AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
-                    "Telegram ayarları kaydedildi. Değişiklikler bir sonraki 'Başlat'ta geçerli olur."));
-        };
         FormClosing += (_, _) =>
         {
             _paperCts?.Cancel();
@@ -142,7 +144,7 @@ public partial class Form1
         btnPaperStart.Enabled = false;
         try
         {
-            string symbol = (string)cmbSymbol.SelectedItem!;
+            string symbol = CurrentSymbol;
             string interval = (string)cmbInterval.SelectedItem!;
             var (span, perYear) = Intervals[interval];
             var settings = ReadSettings(perYear);
@@ -237,7 +239,7 @@ public partial class Form1
         if (!opts.Enabled || !opts.IsConfigured || _paper == null || _paperRunner == null)
         {
             AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Info,
-                "Telegram bildirimleri kapalı ('Telegram...' düğmesinden açabilirsin)."));
+                "Telegram bildirimleri kapalı (⚙ Ayarlar > Telegram bildirimleri ile açabilirsin)."));
             return;
         }
 

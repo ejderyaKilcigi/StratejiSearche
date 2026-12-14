@@ -270,7 +270,7 @@ public partial class Form1
 
         try
         {
-            string symbol = (string)cmbSymbol.SelectedItem!;
+            string symbol = CurrentSymbol;
             string interval = (string)cmbInterval.SelectedItem!;
             int days = (int)numDays.Value;
             var (_, perYear) = Intervals[interval];
@@ -286,7 +286,8 @@ public partial class Form1
             var settings = ReadSettings(perYear);   // funding dahil, backtest ile aynı ayarlar
             double ratio = (double)numTrain.Value / 100.0;
 
-            var sweepProgress = new Progress<int>(n => lblStatus.Text = $"Tarama: {n:N0} / {total:N0}");
+            _op.Begin(total);
+            var sweepProgress = new Progress<int>(n => lblStatus.Text = $"Tarama: {n:N0} / {total:N0}" + _op.Report(n));
             var results = await Task.Run(
                 () => ParameterSweep.Run(def, candles, ranges, settings, ratio, sweepProgress, ct), ct);
 
@@ -316,6 +317,7 @@ public partial class Form1
         }
         finally
         {
+            _op.End();
             btnSweep.Enabled = true;
             btnSweepCancel.Enabled = false;
             _sweepCts?.Dispose();
@@ -366,4 +368,4 @@ public partial class Form1
         MessageBox.Show($"'{def.Name}' kaydedildi ve seçildi.\n\n{r.ParamsText}\n\n" +
                         "'Testi Çalıştır' ile tüm veride grafik üzerinde görebilirsin.");
     }
-}
+}

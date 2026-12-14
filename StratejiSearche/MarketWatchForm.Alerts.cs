@@ -218,6 +218,7 @@ public partial class MarketWatchForm
             };
         fp.Menu?.Add("🔔 Bu fiyata alarm kur", _ => NewAlert(_rightClickPrice));
         fp.Menu?.Add("🔔 Alarm listesi", _ => ShowAlertList());
+        fp.Menu?.Add("🧪 Laboratuvarda test et", _ => OpenInLab(_settings.Symbol));
     }
 
     /// <summary>Açık sembolün etkin fiyat alarmlarını kesikli turuncu çizgi olarak ekler.</summary>

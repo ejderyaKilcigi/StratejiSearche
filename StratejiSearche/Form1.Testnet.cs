@@ -17,8 +17,8 @@ public partial class Form1
 
     private void AddTestnetControls(FlowLayoutPanel top)
     {
-        chkTestnet = new CheckBox { Text = "Binance Testnet'e emir gönder", AutoSize = true, Margin = new Padding(12, 8, 3, 0) };
-        var btnSettings = new Button { Text = "Testnet...", Width = 100, Height = 30 };
+        chkTestnet = new CheckBox { Text = "Binance Testnet'e emir gönder", AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
+        var btnSettings = MarketWatchForm.AutoButton("Testnet hesabı...");
         new ToolTip().SetToolTip(chkTestnet, "Paper pozisyonu değiştikçe Binance vadeli TEST hesabına market emri gönderilir. Gerçek para kullanılmaz.");
         btnSettings.Click += (_, _) =>
         {
@@ -27,6 +27,7 @@ public partial class Form1
         };
         top.Controls.Add(chkTestnet);
         top.Controls.Add(btnSettings);
+        top.Controls.Add(new Label { Text = "│", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(10, 8, 10, 0) });
         AddLiveControls(top);
     }
 
@@ -91,6 +92,7 @@ public partial class Form1
         }
         _testnet = ex;
         gridTestnet.Rows.Clear();
+        LiveStatus.Set($"Binance Testnet · {symbol}", isReal: false);
         _ = RefreshTestnetStatusAsync();
         return true;
     }
@@ -112,6 +114,7 @@ public partial class Form1
         _testnet = null;
         _liveApi = null;
         _liveOptions = null;
+        LiveStatus.Set(null, false);
         try
         {
             if (askClose)

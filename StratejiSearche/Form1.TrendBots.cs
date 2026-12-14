@@ -136,7 +136,7 @@ public partial class Form1
 
     private void ShowBreakout(List<Candle> candles, BreakoutSettings s, BreakoutResult r)
     {
-        string sym = (string)cmbSymbol.SelectedItem!, interval = (string)cmbInterval.SelectedItem!;
+        string sym = CurrentSymbol, interval = (string)cmbInterval.SelectedItem!;
         lblBrSummary.Text = $"{sym} {interval} | giriş {s.EntryPeriod} mum, çıkış {(s.ExitPeriod > 0 ? s.ExitPeriod + " mum" : "yok")}, " +
                             $"stop ATR({s.AtrPeriod}) × {s.AtrMultiplier.ToString("0.#", CultureInfo.CurrentCulture)}\n" + TradeSummary(r);
         FillTradeGrid(gridBrTrades, r.Trades);
@@ -297,7 +297,7 @@ public partial class Form1
     private void ShowRegime(List<Candle> candles, RegimeSettings s, RegimeResult r)
     {
         var inv = CultureInfo.CurrentCulture;
-        string sym = (string)cmbSymbol.SelectedItem!, interval = (string)cmbInterval.SelectedItem!;
+        string sym = CurrentSymbol, interval = (string)cmbInterval.SelectedItem!;
         lblRgSummary.Text =
             $"{sym} {interval} | ADX({s.AdxPeriod}) trend ≥ {s.TrendOn:0}, yatay < {s.TrendOff:0} | zamanın %{r.TrendTimePct:0}'i trend, %{r.RangeTimePct:0}'i yatay | " +
             $"{r.Switches.Count} rejim değişimi, {r.GridSessions.Count} grid oturumu\n" +

@@ -24,6 +24,16 @@ public partial class Form1 : Form
     private ScottPlot.WinForms.FormsPlot plotPrice = null!, plotEquity = null!;
     private DataGridView gridTrades = null!;
 
+    // ana sekmeler: Backtest / Optimizasyon / Botlar / Paper-Canlı
+    private TabControl _mainTabs = null!, _backtestTabs = null!, _optTabs = null!;
+    private TabPage _tabPrice = null!;
+    // sonuç kartları ve uzun işlemler için ilerleme çubuğu
+    private FlowLayoutPanel _cards = null!;
+    private StatCard cardRet = null!, cardHold = null!, cardDd = null!, cardWin = null!, cardPf = null!,
+        cardSharpe = null!, cardTrades = null!, cardLiq = null!, cardFunding = null!;
+    private ProgressBar progOp = null!;
+    private OpProgress _op = null!;
+
     public Form1()
     {
         InitializeComponent();
@@ -31,6 +41,9 @@ public partial class Form1 : Form
         BuildUi();
         Theme.Attach(this);
         LoadStrategies(null);
+        RestoreLabSettings();
+        EnhanceGrids(this);
+        Shown += async (_, _) => await LoadSymbolSuggestionsAsync();
     }
 
     // ---------------------------------------------------------------- UI kurulumu
@@ -38,6 +51,7 @@ public partial class Form1 : Form
     private void BuildUi()
     {
         Font = new Font("Segoe UI", 9F);
+        KeyPreview = true;
 
         var top = new FlowLayoutPanel
         {
@@ -48,11 +62,21 @@ public partial class Form1 : Form
             Padding = new Padding(8, 8, 8, 0)
         };
 
-        cmbSymbol = Combo(new[] { "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT" }, 100);
-        cmbInterval = Combo(new[] { "15m", "30m", "1h", "4h", "1d" }, 60);
+        cmbSymbol = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDown, Width = 120,
+            AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.CustomSource
+        };
+        cmbSymbol.Items.AddRange(DefaultSymbols());
+        cmbSymbol.SelectedIndex = 0;
+        cmbSymbol.Leave += (_, _) => NormalizeSymbolBox();
+        cmbSymbol.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { NormalizeSymbolBox(); e.SuppressKeyPress = true; } };
+        var tips = new ToolTip();
+        tips.SetToolTip(cmbSymbol, "Binance çiftini yaz ya da listeden seç (ör. BTCUSDT; yalnızca 'AVAX' yazarsan USDT eklenir).");
+        cmbInterval = Combo(new[] { "15m", "30m", "1h", "4h", "1d" }, 72);
         cmbInterval.SelectedIndex = 2;
         numDays = Num(7, 2000, 365, 0, 70);
-        cmbStrategy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, DisplayMember = "Name" };
+        cmbStrategy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, DisplayMember = "Name" };
         numLev = Num(1, 10, 1, 0, 60);
         numSl = Num(0, 50, 3, 1, 60);
         numTp = Num(0, 100, 0, 1, 60);
@@ -65,14 +89,15 @@ public partial class Form1 : Form
         dirPanel.Controls.Add(chkLong);
         dirPanel.Controls.Add(chkShort);
 
-        btnEditor = new Button { Text = "Strateji Editörü", Width = 130, Height = 30 };
+        btnEditor = MarketWatchForm.AutoButton("✎ Editör");
         btnEditor.Click += BtnEditor_Click;
-        btnRun = new Button { Text = "Testi Çalıştır", Width = 130, Height = 30 };
+        tips.SetToolTip(btnEditor, "Stratejileri oluştur ve düzenle (Ctrl+E)");
+        btnRun = MarketWatchForm.AutoButton("▶ Testi Çalıştır (F5)");
+        btnRun.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
         btnRun.Click += BtnRun_Click;
-        var btnMarket = new Button { Text = "Piyasa Takibi", Width = 120, Height = 30 };
+        var btnMarket = MarketWatchForm.AutoButton("Piyasa Takibi");
         btnMarket.Click += (_, _) => MarketWatchForm.ShowSingle(this);
-        var chkDark = new CheckBox { Text = "Karanlık mod", AutoSize = true, Checked = Theme.IsDark, Margin = new Padding(3, 8, 3, 0) };
-        chkDark.CheckedChanged += (_, _) => Theme.SetDark(chkDark.Checked);
+        tips.SetToolTip(btnMarket, "Piyasa Takibi penceresine geç");
 
         AddField(top, "Sembol", cmbSymbol);
         AddField(top, "Zaman dilimi", cmbInterval);
@@ -86,21 +111,39 @@ public partial class Form1 : Form
         AddField(top, "Yönler", dirPanel);
         AddField(top, " ", btnRun);
         AddField(top, " ", btnMarket);
-        AddField(top, " ", chkDark);
+        AddField(top, " ", SettingsMenu.Create(this));
 
-        // Özet ve durum satırları alt alta dizilir; özet birden çok satır olduğunda durum yazısının üstüne binmez
+        // Özet başlığı, sonuç kartları ve durum satırı alt alta dizilir (üst üste binmez)
         var summaryPanel = new FlowLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10, 6, 10, 6)
+            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10, 2, 10, 4)
         };
-        lblSummary = new Label { AutoSize = true, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Text = "Strateji seçip 'Testi Çalıştır'a bas." };
+        lblSummary = new Label { AutoSize = true, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Text = "Strateji seçip 'Testi Çalıştır'a bas (F5)." };
+        _cards = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(3, 4, 3, 0), Visible = false };
+        cardRet = new StatCard("Getiri"); cardHold = new StatCard("Al-Tut"); cardDd = new StatCard("Maks. düşüş");
+        cardWin = new StatCard("Kazanma"); cardPf = new StatCard("Kâr faktörü"); cardSharpe = new StatCard("Sharpe");
+        cardTrades = new StatCard("İşlem"); cardLiq = new StatCard("Likidasyon"); cardFunding = new StatCard("Funding");
+        _cards.Controls.AddRange(new Control[] { cardRet, cardHold, cardDd, cardWin, cardPf, cardSharpe, cardTrades, cardLiq, cardFunding });
+        var statusRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        progOp = new ProgressBar { Width = 220, Height = 14, Visible = false, Margin = new Padding(3, 3, 6, 0) };
+        _op = new OpProgress(progOp);
         lblStatus = new Label { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(3, 2, 3, 0) };
-        summaryPanel.Controls.Add(lblSummary);
-        summaryPanel.Controls.Add(lblStatus);
+        statusRow.Controls.Add(progOp);
+        statusRow.Controls.Add(lblStatus);
+        summaryPanel.Controls.Add(statusRow);
+        // backtest özeti ve kartlar yalnızca Backtest sekmesinde (diğer sekmelerde yer kaplamaz)
+        var btSummary = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(6, 6, 6, 4)
+        };
+        btSummary.Controls.Add(lblSummary);
+        btSummary.Controls.Add(_cards);
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        var tabPrice = new TabPage("Fiyat ve İşlemler");
+        // ---- Backtest sekmesi: fiyat, sermaye eğrisi, işlem listesi
+        _backtestTabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(12, 4) };
+        _tabPrice = new TabPage("Fiyat ve İşlemler");
         var tabEquity = new TabPage("Sermaye Eğrisi");
         var tabTrades = new TabPage("İşlem Listesi");
 
@@ -112,26 +155,171 @@ public partial class Form1 : Form
             ReadOnly = true,
             AllowUserToAddRows = false,
             RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
         };
+        GridTools.EnableSort(gridTrades);
+        GridTools.AddMenu(gridTrades, "islemler");
 
-        tabPrice.Controls.Add(plotPrice);
+        _tabPrice.Controls.Add(plotPrice);
         tabEquity.Controls.Add(plotEquity);
         tabTrades.Controls.Add(gridTrades);
-        tabs.TabPages.Add(tabPrice);
-        tabs.TabPages.Add(tabEquity);
-        tabs.TabPages.Add(tabTrades);
-        tabs.TabPages.Add(BuildSweepTab());
-        tabs.TabPages.Add(BuildWalkForwardTab());
-        tabs.TabPages.Add(BuildMultiCoinTab());
-        tabs.TabPages.Add(BuildBotsTab());
-        tabs.TabPages.Add(BuildStressTab());
-        tabs.TabPages.Add(BuildPaperTab());
+        _backtestTabs.TabPages.Add(_tabPrice);
+        _backtestTabs.TabPages.Add(tabEquity);
+        _backtestTabs.TabPages.Add(tabTrades);
 
-        // Sıra önemli: Fill önce, Top olanlar sonra eklenir
-        Controls.Add(tabs);
+        // ---- Optimizasyon sekmesi: tarama, walk-forward, çoklu coin, stres testi
+        _optTabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(12, 4) };
+        _optTabs.TabPages.Add(BuildSweepTab());
+        _optTabs.TabPages.Add(BuildWalkForwardTab());
+        _optTabs.TabPages.Add(BuildMultiCoinTab());
+        _optTabs.TabPages.Add(BuildStressTab());
+
+        _mainTabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Padding = new Point(16, 5) };
+        var pBacktest = new TabPage("Backtest");
+        pBacktest.Controls.Add(_backtestTabs);
+        pBacktest.Controls.Add(btSummary);
+        var pOpt = new TabPage("Optimizasyon");
+        pOpt.Controls.Add(_optTabs);
+        var pBots = BuildBotsTab();
+        var pPaper = BuildPaperTab();
+        pPaper.Text = "Paper / Canlı";
+        foreach (var p in new[] { pBacktest, pOpt, pBots, pPaper })
+        {
+            p.Font = Font;   // ana sekme yazısı kalın; içerik normal yazıyla
+            _mainTabs.TabPages.Add(p);
+        }
+
+        // Sıra önemli: Fill önce, Top olanlar sonra eklenir (en son eklenen en üstte)
+        Controls.Add(_mainTabs);
         Controls.Add(summaryPanel);
         Controls.Add(top);
+        Controls.Add(new LiveBanner());
+    }
+
+    /// <summary>
+    /// Sonuç tablolarına sağ tık menüsü (kopyala / CSV) ekler; işlem listelerini başlıktan sıralanabilir yapar.
+    /// Parametre giriş tabloları (düzenlenebilir) atlanır.
+    /// </summary>
+    private void EnhanceGrids(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is DataGridView g && g.ContextMenuStrip == null && g != gridParams && g != gridBsParams)
+            {
+                string name = (FindTabText(g) ?? "tablo").ToLowerInvariant().Replace(' ', '-');
+                GridTools.AddMenu(g, name);
+                if (g == gridPaperTrades || g == gridBrTrades || g == gridDcaDeals) GridTools.EnableSort(g);
+            }
+            EnhanceGrids(c);
+        }
+    }
+
+    private static string? FindTabText(Control c)
+    {
+        for (var p = c.Parent; p != null; p = p.Parent)
+            if (p is TabPage tp) return tp.Text;
+        return null;
+    }
+
+    private static string[] DefaultSymbols() => new[] { "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT" };
+
+    /// <summary>
+    /// Sembol listesi: varsayılanlar + izleme listesindeki Binance çiftleri. Yazarken öneri için Binance'in tüm spot çiftleri.
+    /// </summary>
+    private async Task LoadSymbolSuggestionsAsync()
+    {
+        try
+        {
+            var watch = MarketWatchSettings.Load().Groups.SelectMany(g => g.Symbols)
+                .Where(s => AssetCatalog.Classify(s) == AssetSource.Binance);
+            foreach (var s in watch)
+                if (!cmbSymbol.Items.Contains(s)) cmbSymbol.Items.Add(s);
+
+            await AssetCatalog.EnsureBinanceSymbolsAsync();
+            var auto = new AutoCompleteStringCollection();
+            auto.AddRange(AssetCatalog.BinanceSymbols.Select(x => x.Symbol).OrderBy(x => x).ToArray());
+            string text = cmbSymbol.Text;
+            cmbSymbol.AutoCompleteCustomSource = auto;
+            cmbSymbol.Text = text;
+        }
+        catch { /* öneriler olmadan da yazılabilir */ }
+    }
+
+    private static readonly string[] Quotes = { "USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "TRY", "EUR", "TUSD", "DAI" };
+
+    /// <summary>"btc", "BTC/USDT", "avax" gibi yazımları Binance çift adına çevirir (ör. BTCUSDT, AVAXUSDT).</summary>
+    internal static string NormalizeSymbol(string text)
+    {
+        string t = text.Trim().ToUpperInvariant().Replace("/", "").Replace("-", "").Replace(" ", "");
+        if (t.Length == 0) return t;
+        var list = AssetCatalog.BinanceSymbols;
+        if (list.Count > 0)
+        {
+            if (!list.Any(x => x.Symbol == t) && list.Any(x => x.Symbol == t + "USDT")) t += "USDT";
+        }
+        else if (!Quotes.Any(q => t.Length > q.Length && t.EndsWith(q, StringComparison.Ordinal))) t += "USDT";
+        return t;
+    }
+
+    private void NormalizeSymbolBox()
+    {
+        string s = NormalizeSymbol(cmbSymbol.Text);
+        if (s.Length > 0 && s != cmbSymbol.Text) cmbSymbol.Text = s;
+    }
+
+    /// <summary>Seçili / yazılı sembol (Binance çift adı). Boşsa hata verir.</summary>
+    private string CurrentSymbol
+    {
+        get
+        {
+            string s = NormalizeSymbol(cmbSymbol.Text);
+            if (s.Length == 0) throw new InvalidOperationException("Sembol boş. Örneğin BTCUSDT yaz.");
+            if (s != cmbSymbol.Text) cmbSymbol.Text = s;
+            return s;
+        }
+    }
+
+    /// <summary>Sembolü kutuya yazar (listede yoksa listeye ekler).</summary>
+    private void SetSymbol(string symbol)
+    {
+        symbol = NormalizeSymbol(symbol);
+        if (symbol.Length == 0) return;
+        if (!cmbSymbol.Items.Contains(symbol)) cmbSymbol.Items.Add(symbol);
+        cmbSymbol.SelectedItem = symbol;
+        cmbSymbol.Text = symbol;
+    }
+
+    /// <summary>Backtest'in alt sekmesini (fiyat, sermaye, işlemler) öne getirir.</summary>
+    private void ShowBacktestPage(TabPage page)
+    {
+        _mainTabs.SelectedIndex = 0;
+        _backtestTabs.SelectedTab = page;
+    }
+
+    // ---------------------------------------------------------------- kısayollar
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        switch (keyData)
+        {
+            case Keys.F5:
+                if (btnRun.Enabled) { ShowBacktestPage(_backtestTabs.SelectedTab ?? _tabPrice); btnRun.PerformClick(); }
+                return true;
+            case Keys.Control | Keys.E:
+                btnEditor.PerformClick();
+                return true;
+            case Keys.Control | Keys.D1: _mainTabs.SelectedIndex = 0; return true;
+            case Keys.Control | Keys.D2: _mainTabs.SelectedIndex = 1; return true;
+            case Keys.Control | Keys.D3: _mainTabs.SelectedIndex = 2; return true;
+            case Keys.Control | Keys.D4: _mainTabs.SelectedIndex = 3; return true;
+            case Keys.Escape:
+                // çalışan tarama / walk-forward / çoklu coin / bot taraması varsa iptal et
+                foreach (var b in new[] { btnSweepCancel, btnWfCancel, btnMcCancel, btnBsCancel })
+                    if (b.Enabled) { b.PerformClick(); return true; }
+                break;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private static ComboBox Combo(string[] items, int width)
@@ -190,14 +378,14 @@ public partial class Form1 : Form
     {
         if (cmbStrategy.SelectedItem is not StrategyDefinition def)
         {
-            MessageBox.Show("Önce bir strateji seç. 'Strateji Editörü' ile yeni strateji oluşturabilirsin.");
+            MessageBox.Show(this, "Önce bir strateji seç. 'Strateji Editörü' ile yeni strateji oluşturabilirsin.");
             return;
         }
 
         btnRun.Enabled = false;
         try
         {
-            string symbol = (string)cmbSymbol.SelectedItem!;
+            string symbol = CurrentSymbol;
             string interval = (string)cmbInterval.SelectedItem!;
             int days = (int)numDays.Value;
             var (span, perYear) = Intervals[interval];
@@ -255,12 +443,18 @@ public partial class Form1 : Form
         decimal firstClose = candles[0].Close;
         decimal holdReturn = (candles[^1].Close / firstClose - 1) * 100;
 
-        lblSummary.Text =
-            $"{strategy.Name} | {symbol} {interval} | {candles.Count} mum | {settings.Leverage}x kaldıraç\n" +
-            $"İşlem: {result.Trades.Count} | Getiri: %{result.TotalReturnPct:F1} | Al-Tut: %{holdReturn:F1} | " +
-            $"MaxDD: %{result.MaxDrawdownPct:F1} | Kazanma: %{result.WinRatePct:F1} | " +
-            $"PF: {FormatPf(result.ProfitFactor)} | Sharpe: {result.Sharpe:F2} | Likidasyon: {result.Liquidations} | " +
-            $"Funding: {-result.Trades.Sum(t => t.Funding):F2}";
+        lblSummary.Text = $"{strategy.Name}  ·  {symbol} {interval}  ·  {candles.Count} mum  ·  {settings.Leverage}x kaldıraç";
+        decimal funding = -result.Trades.Sum(t => t.Funding);
+        cardRet.Set($"%{result.TotalReturnPct:F1}", Math.Sign(result.TotalReturnPct));
+        cardHold.Set($"%{holdReturn:F1}", Math.Sign(holdReturn));
+        cardDd.Set($"%{result.MaxDrawdownPct:F1}", result.MaxDrawdownPct > 0 ? -1 : 0);
+        cardWin.Set($"%{result.WinRatePct:F1}", 0);
+        cardPf.Set(FormatPf(result.ProfitFactor), result.ProfitFactor >= 1 ? 1 : result.Trades.Count > 0 ? -1 : 0);
+        cardSharpe.Set($"{result.Sharpe:F2}", double.IsFinite(result.Sharpe) ? Math.Sign(result.Sharpe) : 0);
+        cardTrades.Set(result.Trades.Count.ToString("N0"), 0);
+        cardLiq.Set(result.Liquidations.ToString(), result.Liquidations > 0 ? -1 : 0);
+        cardFunding.Set($"{funding:F2}", Math.Sign(funding));
+        _cards.Visible = true;
 
         // --- Fiyat grafiği + işlem işaretleri
         var ohlcs = candles.Select(c => new ScottPlot.OHLC(
@@ -305,8 +499,9 @@ public partial class Form1 : Form
         plotEquity.Refresh();
 
         // --- İşlem listesi
-        gridTrades.DataSource = result.Trades.Select(t => new
+        gridTrades.DataSource = result.Trades.Select((t, i) => new TradeRow
         {
+            No = i + 1,
             Giriş = t.EntryTime,
             Çıkış = t.ExitTime,
             Yön = t.Direction == 1 ? "Long" : "Short",
@@ -316,6 +511,20 @@ public partial class Form1 : Form
             Funding = Math.Round(-t.Funding, 2),
             Sebep = t.ExitReason
         }).ToList();
+    }
+
+    /// <summary>İşlem listesi satırı (No: işlemin sırası; tablo sıralansa da grafikte doğru işleme gidilir).</summary>
+    private sealed class TradeRow
+    {
+        public int No { get; init; }
+        public DateTime Giriş { get; init; }
+        public DateTime Çıkış { get; init; }
+        public string Yön { get; init; } = "";
+        public decimal GirişFiyatı { get; init; }
+        public decimal ÇıkışFiyatı { get; init; }
+        public decimal Kâr { get; init; }
+        public decimal Funding { get; init; }
+        public string Sebep { get; init; } = "";
     }
 
     private static string FormatPf(decimal pf) =>

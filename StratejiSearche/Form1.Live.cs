@@ -1,4 +1,4 @@
-using StratejiSearche.Core;
+﻿using StratejiSearche.Core;
 
 namespace StratejiSearche;
 
@@ -17,9 +17,15 @@ public partial class Form1
 
     private void AddLiveControls(FlowLayoutPanel top)
     {
-        chkLive = new CheckBox { Text = "CANLI hesaba emir gönder", AutoSize = true, Margin = new Padding(12, 8, 3, 0), ForeColor = Theme.Negative };
-        var btnLiveSettings = new Button { Text = "Canlı hesap...", Width = 110, Height = 30 };
-        btnEmergency = new Button { Text = "ACİL KAPAT", Width = 110, Height = 30, BackColor = Color.FromArgb(190, 30, 30), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+        chkLive = new CheckBox { Text = "CANLI hesaba emir gönder", AutoSize = true, Margin = new Padding(3, 8, 3, 0), ForeColor = Theme.Negative, Font = new Font("Segoe UI", 9F, FontStyle.Bold) };
+        var btnLiveSettings = MarketWatchForm.AutoButton("Canlı hesap...");
+        btnEmergency = MarketWatchForm.AutoButton("ACİL KAPAT");
+        btnEmergency.BackColor = Color.FromArgb(190, 30, 30);
+        btnEmergency.ForeColor = Color.White;
+        btnEmergency.FlatStyle = FlatStyle.Flat;
+        btnEmergency.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+        btnEmergency.Tag = Theme.KeepColorTag;
+        btnEmergency.Margin = new Padding(12, 3, 3, 3);
         var tip = new ToolTip();
         tip.SetToolTip(chkLive, "Paper pozisyonu değiştikçe Binance ya da OKX GERÇEK hesabına market emri gönderilir. GERÇEK PARA kullanılır.");
         tip.SetToolTip(btnEmergency, "Canlı emirleri durdurur; vadelide hesaptaki bütün pozisyonları, spotta programın aldığı miktarı market emriyle kapatır.");
@@ -119,10 +125,22 @@ public partial class Form1
         _testnet = ex;
         _liveApi = api;
         _liveOptions = o;
+        LiveStatus.Set($"{o.Describe()} · {symbol} · {lev}x", isReal: o.IsRealMoney);
         gridTestnet.Rows.Clear();
         AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Warning, $"[{label}] CANLI emir modu açık. Acil durumda 'ACİL KAPAT' düğmesini kullan."));
         _ = RefreshTestnetStatusAsync();
         return true;
+    }
+
+    /// <summary>Kırmızı canlı emir şeridindeki ACİL KAPAT: laboratuvar açık değilse çalışan canlı oturum da yoktur.</summary>
+    public static async Task EmergencyCloseFromAnywhereAsync(Form? from)
+    {
+        if (_instance == null || _instance.IsDisposed)
+        {
+            MessageBox.Show(from, "Çalışan canlı oturum yok.", "ACİL KAPAT");
+            return;
+        }
+        await _instance.EmergencyCloseAsync();
     }
 
     /// <summary>
@@ -134,7 +152,7 @@ public partial class Form1
         // Canlı oturum varsa onun hesabı kapatılır (ayarlar oturum sırasında başka borsaya çevrilmiş olabilir)
         var saved = LiveSettingsStore.Load();
         var o = _liveApi != null && _liveOptions != null ? _liveOptions : saved;
-        string symbol = _testnet?.Symbol ?? (string)cmbSymbol.SelectedItem!;
+        string symbol = _testnet?.Symbol ?? NormalizeSymbol(cmbSymbol.Text);
         if (!o.IsConfigured)
         {
             MessageBox.Show(this, "Canlı hesap ayarlı değil.", "Acil kapat");

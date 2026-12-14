@@ -151,16 +151,12 @@ public partial class MarketWatchForm : Form
         var btnLab = AutoButton("🧪 Strateji Laboratuvarı");
         btnLab.Margin = new Padding(12, 3, 3, 3);
         btnLab.Click += (_, _) => Form1.ShowSingle();
-        new ToolTip().SetToolTip(btnLab, "Backtest, parametre taraması, stres testi ve paper trading");
-        var btnUpdate = AutoButton("🔄 Güncellemeyi kontrol et");
-        btnUpdate.Margin = new Padding(12, 3, 3, 3);
-        btnUpdate.Click += async (_, _) =>
-        {
-            btnUpdate.Enabled = false;
-            try { await UpdateService.CheckManualAsync(this); }
-            finally { btnUpdate.Enabled = true; }
-        };
-        new ToolTip().SetToolTip(btnUpdate, $"Kurulu sürüm: v{UpdateService.CurrentVersionText}");
+        new ToolTip().SetToolTip(btnLab, "Backtest, parametre taraması, stres testi ve paper trading (Ctrl+L)");
+        var btnTest = AutoButton("▶ Bu sembolü test et");
+        btnTest.Click += (_, _) => OpenInLab(_settings.Symbol);
+        new ToolTip().SetToolTip(btnTest, "Grafikteki sembol ve zaman dilimiyle Strateji Laboratuvarı'nı aç (Ctrl+T)");
+        var btnSettings = SettingsMenu.Create(this);
+        btnSettings.Margin = new Padding(12, 3, 3, 3);
         btnInd.Margin = new Padding(12, 3, 3, 3);
         top.Controls.Add(_txtSymbol);
         top.Controls.Add(btnGo);
@@ -181,13 +177,17 @@ public partial class MarketWatchForm : Form
         top.Controls.Add(CreateAlertButton());
         top.Controls.Add(CreateWalletButton());
         top.Controls.Add(btnLab);
-        top.Controls.Add(btnUpdate);
+        top.Controls.Add(btnTest);
+        top.Controls.Add(btnSettings);
         top.Controls.Add(_lblStatus);
 
         _txtSymbol.Margin = new Padding(3, 5, 3, 3);
         SetupSymbolSuggestions();
         btnGo.Click += async (_, _) => await OpenSymbolAsync(_txtSymbol.Text);
         btnInd.Click += (_, _) => EditIndicators();
+        var tip = new ToolTip();
+        tip.SetToolTip(_txtSymbol, "Sembol ara (Ctrl+F)");
+        foreach (Button b in _intervalBar.Controls) tip.SetToolTip(b, $"Zaman dilimi (kısayol: {_intervalBar.Controls.IndexOf(b) + 1})");
         _numBars.ValueChanged += (_, _) => { _chkFollow.Checked = true; Redraw(); };
         _chkFollow.CheckedChanged += (_, _) => { if (_chkFollow.Checked) Redraw(); };
 
@@ -274,6 +274,8 @@ public partial class MarketWatchForm : Form
 
         Controls.Add(main);
         Controls.Add(top);
+        Controls.Add(new LiveBanner());   // borsaya emir giderken en üstte görünür
+        _grid.ContextMenuStrip = BuildWatchlistMenu();
         main.SplitterMoved += (_, _) => { if (IsHandleCreated && Visible) _settings.ListPanelWidth = main.Width - main.SplitterDistance; };
 
         Load += (_, _) =>
@@ -282,6 +284,105 @@ public partial class MarketWatchForm : Form
             main.SplitterDistance = Math.Max(400, main.Width - listW);
             right.SplitterDistance = Math.Max(150, right.Height - 240);
         };
+    }
+
+    // ================================================================= laboratuvar geçişi, sağ tık menüsü, kısayollar
+
+    /// <summary>Sembolü Strateji Laboratuvarı'nda açar (yalnızca Binance kripto çiftleri test edilebilir).</summary>
+    private void OpenInLab(string symbol)
+    {
+        if (AssetCatalog.Classify(symbol) != AssetSource.Binance)
+        {
+            ShowError($"{symbol} test edilemez: laboratuvar yalnızca Binance kripto çiftlerini (ör. BTCUSDT) test eder.");
+            return;
+        }
+        Form1.ShowSingle(symbol, _settings.Interval);
+    }
+
+    private ContextMenuStrip BuildWatchlistMenu()
+    {
+        var menu = new ContextMenuStrip();
+        var open = new ToolStripMenuItem("📈 Grafikte aç");
+        var lab = new ToolStripMenuItem("🧪 Laboratuvarda test et");
+        var alert = new ToolStripMenuItem("🔔 Alarm kur...");
+        var move = new ToolStripMenuItem("Gruba taşı");
+        var remove = new ToolStripMenuItem("Listeden çıkar");
+        var newGroup = new ToolStripMenuItem("Yeni grup...");
+        menu.Items.AddRange(new ToolStripItem[] { open, lab, alert, new ToolStripSeparator(), move, remove, new ToolStripSeparator(), newGroup });
+
+        string? Sym() => _grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0].Tag as string : null;
+        open.Click += async (_, _) => { if (Sym() is { } s) await OpenSymbolAsync(s); };
+        lab.Click += (_, _) => { if (Sym() is { } s) OpenInLab(s); };
+        alert.Click += async (_, _) =>
+        {
+            if (Sym() is not { } s) return;
+            await OpenSymbolAsync(s);
+            NewAlert(null);
+        };
+        remove.Click += (_, _) => RemoveSelectedSymbol();
+        newGroup.Click += (_, _) => AddGroup();
+
+        menu.Opening += (_, e) =>
+        {
+            var sym = Sym();
+            bool isGroup = _grid.SelectedRows.Count > 0 && _grid.SelectedRows[0].Tag is MarketWatchSettings.Group;
+            open.Visible = lab.Visible = alert.Visible = move.Visible = sym != null;
+            remove.Visible = sym != null || isGroup;
+            remove.Text = isGroup ? "Grubu sil" : "Listeden çıkar";
+            lab.Enabled = sym != null && AssetCatalog.Classify(sym) == AssetSource.Binance;
+            move.DropDownItems.Clear();
+            if (sym != null)
+                foreach (var g in _settings.Groups)
+                {
+                    var item = new ToolStripMenuItem(g.Name) { Enabled = !g.Symbols.Contains(sym) };
+                    var target = g;
+                    item.Click += (_, _) =>
+                    {
+                        foreach (var grp in _settings.Groups) grp.Symbols.Remove(sym);
+                        target.Symbols.Add(sym);
+                        _settings.Save();
+                        RebuildWatchlist();
+                    };
+                    move.DropDownItems.Add(item);
+                }
+            Theme.StyleMenu(menu);
+        };
+        // sağ tıklanan satır seçilir
+        _grid.CellMouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0) return;
+            _grid.ClearSelection();
+            _grid.Rows[e.RowIndex].Selected = true;
+        };
+        return menu;
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        bool typing = ActiveControl is TextBoxBase or NumericUpDown or ComboBox;
+        switch (keyData)
+        {
+            case Keys.Control | Keys.F:
+                _txtSymbol.Focus();
+                _txtSymbol.SelectAll();
+                return true;
+            case Keys.F5:
+                _ = LoadChartAsync();
+                return true;
+            case Keys.Control | Keys.L:
+                Form1.ShowSingle();
+                return true;
+            case Keys.Control | Keys.T:
+                OpenInLab(_settings.Symbol);
+                return true;
+        }
+        // 1–7: zaman dilimi (yazı kutusunda değilken)
+        if (!typing && keyData >= Keys.D1 && keyData <= Keys.D7)
+        {
+            int i = keyData - Keys.D1;
+            if (i < _intervalBar.Controls.Count && _intervalBar.Controls[i] is Button b) { b.PerformClick(); return true; }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     /// <summary>Yazıya göre boyutlanan düğme (yüksek DPI / büyük yazı tipinde kesilmez).</summary>

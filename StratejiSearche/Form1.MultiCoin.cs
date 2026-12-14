@@ -182,9 +182,10 @@ public partial class Form1
 
             gridMc.Rows.Clear();
             lblMcSummary.Text = "";
+            _op.Begin(symbols.Count);
             var progress = new Progress<(int Done, int Total, string Symbol)>(p =>
                 lblStatus.Text = p.Symbol.Length > 0
-                    ? $"Çoklu coin: {p.Done}/{p.Total} tamam, {p.Symbol} verisi alınıyor..."
+                    ? $"Çoklu coin: {p.Done}/{p.Total} tamam, {p.Symbol} verisi alınıyor..." + _op.Report(p.Done)
                     : $"Çoklu coin: {p.Total} coin tamamlandı.");
 
             var rows = await MultiCoinScan.RunAsync(def, symbols,
@@ -199,6 +200,7 @@ public partial class Form1
         catch (Exception ex) { lblStatus.Text = "Hata: " + ex.Message; MessageBox.Show(ex.Message); }
         finally
         {
+            _op.End();
             btnMc.Enabled = true;
             btnMcCancel.Enabled = false;
             _mcCts?.Dispose();
@@ -303,15 +305,9 @@ public partial class Form1
     private void GridMc_CellDoubleClick(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.RowIndex < 0 || gridMc.Rows[e.RowIndex].Tag is not MultiCoinRow r || !r.Ok) return;
-        if (!cmbSymbol.Items.Contains(r.Symbol)) cmbSymbol.Items.Add(r.Symbol);
-        cmbSymbol.SelectedItem = r.Symbol;
-        // "Fiyat ve İşlemler" sekmesine geç ve normal backtesti çalıştır
-        if (gridMc.Parent is { } p)
-        {
-            Control? c = p;
-            while (c != null && c is not TabControl) c = c.Parent;
-            if (c is TabControl tabs && tabs.TabPages.Count > 0) tabs.SelectedIndex = 0;
-        }
+        SetSymbol(r.Symbol);
+        // "Backtest > Fiyat ve İşlemler" sekmesine geç ve normal backtesti çalıştır
+        ShowBacktestPage(_tabPrice);
         BtnRun_Click(this, EventArgs.Empty);
     }
 }

@@ -253,15 +253,15 @@ public partial class Form1
     private void GridTrades_CellDoubleClick(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.RowIndex < 0 || _cResult == null || _cCandles == null || _chartPlots.Count == 0) return;
-        if (e.RowIndex >= _cResult.Trades.Count) return;
+        if (gridTrades.Rows[e.RowIndex].DataBoundItem is not TradeRow row || row.No < 1 || row.No > _cResult.Trades.Count) return;
 
-        var t = _cResult.Trades[e.RowIndex];
+        var t = _cResult.Trades[row.No - 1];
         double bar = _cSpan.TotalDays;
         double a = t.EntryTime.ToOADate(), b = t.ExitTime.ToOADate();
         double pad = Math.Max(25 * bar, (b - a) * 0.6);
         ApplyView(a - pad, b + pad);
 
-        if (plotPrice.Parent is TabPage page && page.Parent is TabControl tc) tc.SelectedTab = page;
+        ShowBacktestPage(_tabPrice);
     }
 
     // ------------------------------------------------------------ paneller

@@ -49,6 +49,9 @@ public static class AssetCatalog
     private static volatile List<(string Symbol, string Base, string Quote)> _binanceList = new();
     private static Task? _loading;
 
+    /// <summary>Yüklenmiş Binance spot çiftleri (liste henüz inmediyse boş).</summary>
+    public static IReadOnlyList<(string Symbol, string Base, string Quote)> BinanceSymbols => _binanceList;
+
     /// <summary>Binance sembol listesi yüklendi mi?</summary>
     public static bool BinanceLoaded => _binance.Count > 0;
 

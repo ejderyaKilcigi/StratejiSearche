@@ -30,7 +30,7 @@ public partial class Form1
     private TabPage BuildBotsTab()
     {
         var page = new TabPage("Botlar");
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(12, 4) };
         _botTabs = tabs;
         tabs.TabPages.Add(BuildGridPage());
         tabs.TabPages.Add(BuildDcaPage());
@@ -68,7 +68,7 @@ public partial class Form1
 
     private async Task<List<Candle>?> LoadBotCandlesAsync()
     {
-        string symbol = (string)cmbSymbol.SelectedItem!;
+        string symbol = CurrentSymbol;
         string interval = (string)cmbInterval.SelectedItem!;
         var candles = await _repo.GetCandlesAsync(symbol, interval, DateTime.UtcNow.AddDays(-(int)numDays.Value),
             new Progress<string>(m => lblStatus.Text = m));
@@ -147,7 +147,7 @@ public partial class Form1
             catch (Exception ex) { lblStatus.Text = "Hata: " + ex.Message; }
         };
         btnGridRun.Click += BtnGridRun_Click;
-        cmbSymbol.SelectedIndexChanged += (_, _) => { txtGridLower.Text = txtGridUpper.Text = txtGridSl.Text = txtGridTp.Text = ""; };
+        cmbSymbol.TextChanged += (_, _) => { txtGridLower.Text = txtGridUpper.Text = txtGridSl.Text = txtGridTp.Text = ""; };
         return page;
     }
 
@@ -223,7 +223,7 @@ public partial class Form1
     private void ShowGrid(List<Candle> candles, GridBotSettings s, GridBotResult r, List<(int N, double PerGrid, GridBotResult R)> compare)
     {
         var inv = CultureInfo.CurrentCulture;
-        string sym = (string)cmbSymbol.SelectedItem!, interval = (string)cmbInterval.SelectedItem!;
+        string sym = CurrentSymbol, interval = (string)cmbInterval.SelectedItem!;
         double unrealized = r.Equity[^1] - s.Investment - r.GridProfit;
         lblGridSummary.Text =
             $"{sym} {interval} | {s.Grids} ızgara ({(s.Spacing == GridSpacing.Geometric ? "geometrik" : "aritmetik")}) | aralık {P(s.Lower)} – {P(s.Upper)} | " +
@@ -449,7 +449,7 @@ public partial class Form1
     private void ShowDca(List<Candle> candles, DcaBotSettings s, DcaBotResult r, string? strategy)
     {
         var inv = CultureInfo.CurrentCulture;
-        string sym = (string)cmbSymbol.SelectedItem!, interval = (string)cmbInterval.SelectedItem!;
+        string sym = CurrentSymbol, interval = (string)cmbInterval.SelectedItem!;
         var open = r.Deals.FirstOrDefault(d => d.End == null);
         lblDcaSummary.Text =
             $"{sym} {interval} | başlatma: {(strategy == null ? "hemen" : "'" + strategy + "' sinyali")} | sermaye {r.RequiredCapital.ToString("0.##", inv)} USDT\n" +

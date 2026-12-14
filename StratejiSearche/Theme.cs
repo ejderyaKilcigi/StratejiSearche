@@ -285,6 +285,46 @@ public static class Theme
         tc.Invalidate();
     }
 
+    // ------------------------------------------------------------ menüler
+
+    /// <summary>Sağ tık / açılır menüyü temaya göre boyar (menü açılırken çağrılır).</summary>
+    public static void StyleMenu(ToolStrip menu)
+    {
+        menu.Renderer = IsDark ? new ToolStripProfessionalRenderer(new DarkMenuColors()) : new ToolStripProfessionalRenderer();
+        StyleMenuItems(menu.Items);
+    }
+
+    private static void StyleMenuItems(ToolStripItemCollection items)
+    {
+        foreach (ToolStripItem it in items)
+        {
+            it.ForeColor = IsDark ? DText : SystemColors.ControlText;
+            if (it is ToolStripMenuItem mi && mi.HasDropDownItems)
+            {
+                mi.DropDown.Renderer = IsDark ? new ToolStripProfessionalRenderer(new DarkMenuColors()) : new ToolStripProfessionalRenderer();
+                StyleMenuItems(mi.DropDownItems);
+            }
+        }
+    }
+
+    private sealed class DarkMenuColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => DSurface;
+        public override Color ImageMarginGradientBegin => DSurface;
+        public override Color ImageMarginGradientMiddle => DSurface;
+        public override Color ImageMarginGradientEnd => DSurface;
+        public override Color MenuBorder => DBorder;
+        public override Color MenuItemBorder => DSelect;
+        public override Color MenuItemSelected => DSelect;
+        public override Color MenuItemSelectedGradientBegin => DSelect;
+        public override Color MenuItemSelectedGradientEnd => DSelect;
+        public override Color SeparatorDark => DBorder;
+        public override Color SeparatorLight => DSurface;
+        public override Color CheckBackground => DInput;
+        public override Color CheckSelectedBackground => DInput;
+        public override Color CheckPressedBackground => DInput;
+    }
+
     // ------------------------------------------------------------ grafikler
 
     /// <summary>ScottPlot grafiğini temaya göre boyar. Eksen ayarlarından (DateTimeTicksBottom vb.) sonra çağrılmalı.</summary>

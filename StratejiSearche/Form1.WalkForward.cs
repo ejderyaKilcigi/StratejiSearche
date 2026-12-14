@@ -151,7 +151,7 @@ public partial class Form1
         var ct = _wfCts.Token;
         try
         {
-            string symbol = (string)cmbSymbol.SelectedItem!;
+            string symbol = CurrentSymbol;
             string interval = (string)cmbInterval.SelectedItem!;
             var (_, perYear) = Intervals[interval];
             var candles = await _repo.GetCandlesAsync(symbol, interval, DateTime.UtcNow.AddDays(-(int)numDays.Value),
@@ -160,7 +160,8 @@ public partial class Form1
 
             var segs = WalkForward.Segments(candles.Count, opt);   // pencere hatası varsa hemen söylensin
             var settings = ReadSettings(perYear);
-            var progress = new Progress<int>(n => lblStatus.Text = $"Walk-forward: {n:N0} / {combos:N0} kombinasyon ({segs.Count} pencere)");
+            _op.Begin(combos);
+            var progress = new Progress<int>(n => lblStatus.Text = $"Walk-forward: {n:N0} / {combos:N0} kombinasyon ({segs.Count} pencere)" + _op.Report(n));
             var result = await Task.Run(() => WalkForward.Run(def, candles, ranges, settings, opt, progress, ct), ct);
 
             _wfLast = result; _wfCandles = candles; _wfDef = def; _wfRanges = ranges;
@@ -171,6 +172,7 @@ public partial class Form1
         catch (Exception ex) { lblStatus.Text = "Hata: " + ex.Message; MessageBox.Show(ex.Message); }
         finally
         {
+            _op.End();
             btnWf.Enabled = true;
             btnWfCancel.Enabled = false;
             _wfCts?.Dispose();

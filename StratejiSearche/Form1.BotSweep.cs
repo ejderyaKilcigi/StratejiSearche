@@ -212,7 +212,8 @@ public partial class Form1
                 targets = await Task.Run(() => new RuleBasedStrategy(def).GenerateTargets(candles), ct);
             }
             double trainRatio = (double)numBsTrain.Value / 100;
-            var progress = new Progress<int>(d => lblStatus.Text = $"Bot taraması: {d:N0} / {n:N0} kombinasyon");
+            _op.Begin((int)Math.Min(n, int.MaxValue));
+            var progress = new Progress<int>(d => lblStatus.Text = $"Bot taraması: {d:N0} / {n:N0} kombinasyon" + _op.Report(d));
             var rows = await Task.Run(() => BotSweep.Run(kind, baseSettings, candles, ranges, trainRatio, targets, progress, ct), ct);
             ShowBs(kind, rows, ranges, candles, trainRatio);
             lblStatus.Text = $"Bot taraması tamamlandı ({rows.Count:N0} kombinasyon).";
@@ -221,6 +222,7 @@ public partial class Form1
         catch (Exception ex) { lblStatus.Text = "Hata: " + ex.Message; MessageBox.Show(ex.Message, "Parametre taraması"); }
         finally
         {
+            _op.End();
             btnBs.Enabled = true;
             btnBsCancel.Enabled = false;
             cmbBsBot.Enabled = true;
