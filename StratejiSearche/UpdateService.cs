@@ -11,12 +11,11 @@ namespace StratejiSearche;
 /// Güncelleme kaynağı sırasıyla:
 ///   1) %AppData%\StratejiSearche\update-source.txt dosyasının ilk satırı
 ///      (bir klasör yolu, bir https adresi ya da https://github.com/kullanici/depo)
-///   2) Varsayılan: %USERPROFILE%\StratejiSearche-Surumler  (release.ps1 buraya yayınlar)
+///   2) Varsayılan: GitHub Releases (release.ps1 buraya yayınlar)
 /// </summary>
 internal static class UpdateService
 {
-    public static readonly string DefaultFeed =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "StratejiSearche-Surumler");
+    public const string DefaultFeed = "https://github.com/ejderyaKilcigi/StratejiSearche";
 
     static readonly string SourceFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StratejiSearche", "update-source.txt");

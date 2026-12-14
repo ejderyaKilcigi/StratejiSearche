@@ -1,22 +1,23 @@
 ﻿<#
 .SYNOPSIS
-    StratejiSearche için yeni sürüm çıkarır: sürümü artırır, derler, Velopack ile paketler
-    ve güncelleme klasörüne yayınlar. Kurulu programlar bir sonraki açılışta bu sürümü görür.
+    StratejiSearche için yeni sürüm çıkarır: sürümü artırır, test eder, derler, Velopack ile paketler
+    ve GitHub Releases'a yükler. Kurulu programlar bir sonraki açılışta bu sürümü görür.
 
 .EXAMPLE
-    .\release.ps1                              # 1.0.3 -> 1.0.4
-    .\release.ps1 -Notes "Yeni RSI botu eklendi"
-    .\release.ps1 -Bump minor                  # 1.0.4 -> 1.1.0
+    .\release.ps1 -Notes "Yeni RSI botu eklendi"     # 1.0.3 -> 1.0.4
+    .\release.ps1 -Bump minor                         # 1.0.4 -> 1.1.0
     .\release.ps1 -Version 2.0.0
+    .\release.ps1 -Local                              # GitHub'a yüklemeden sadece yerel paket üret
 #>
 param(
     [string]$Version,
     [ValidateSet('patch', 'minor', 'major')][string]$Bump = 'patch',
     [string]$Notes = '',
-    # Güncellemelerin yayınlandığı klasör (programın baktığı yer). Varsayılan: %USERPROFILE%\StratejiSearche-Surumler
-    [string]$Feed = (Join-Path $env:USERPROFILE 'StratejiSearche-Surumler'),
-    # Sürüm değişikliğini git'e commit edip etiketlemesin
-    [switch]$NoGit
+    [string]$Repo = 'https://github.com/ejderyaKilcigi/StratejiSearche',
+    # Paketlerin üretildiği yerel klasör
+    [string]$OutDir = (Join-Path $env:USERPROFILE 'StratejiSearche-Surumler'),
+    # GitHub'a gönderme/yükleme yapma, git'e commit etme
+    [switch]$Local
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,9 +27,23 @@ $publishDir = Join-Path $root 'publish'
 
 # vpk aracı yoksa kur
 if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
-    Write-Host 'vpk (Velopack) aracı kuruluyor...' -ForegroundColor Yellow
-    dotnet tool install -g vpk
     $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+    if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
+        Write-Host 'vpk (Velopack) aracı kuruluyor...' -ForegroundColor Yellow
+        dotnet tool install -g vpk
+    }
+}
+
+# GitHub erişim anahtarı: GITHUB_TOKEN ortam değişkeni ya da git'in kayıtlı GitHub girişi
+$token = $null
+if (-not $Local) {
+    $token = $env:GITHUB_TOKEN
+    if (-not $token) {
+        $cred = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
+        $token = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
+    }
+    if (-not $token) { throw 'GitHub girişi bulunamadı. Önce bir kez "git push" yapın ya da GITHUB_TOKEN ayarlayın.' }
+    if (git -C $root status --porcelain) { throw 'Kaydedilmemiş değişiklikler var. Önce commit edin, sonra sürüm çıkarın.' }
 }
 
 # 1) Sürümü belirle ve csproj'a yaz
@@ -56,11 +71,14 @@ if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 dotnet publish $proj -c Release -r win-x64 --self-contained true -p:Version=$Version -o $publishDir --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'Derleme başarısız.' }
 
-# 4) Velopack ile paketle (önceki sürümler aynı klasörde olduğu için küçük fark paketleri de üretilir)
-New-Item -ItemType Directory -Force $Feed | Out-Null
+# 4) Önceki sürümü indir (küçük fark paketi üretilebilsin), sonra paketle
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+if (-not $Local) {
+    vpk download github --repoUrl $Repo --token $token --outputDir $OutDir
+}
 $packArgs = @('pack', '--packId', 'StratejiSearche', '--packVersion', $Version,
     '--packDir', $publishDir, '--runtime', 'win-x64', '--mainExe', 'StratejiSearche.exe',
-    '--packTitle', 'StratejiSearche', '--packAuthors', 'StratejiSearche', '--outputDir', $Feed)
+    '--packTitle', 'StratejiSearche', '--packAuthors', 'StratejiSearche', '--outputDir', $OutDir)
 if ($Notes) {
     $notesFile = Join-Path $env:TEMP "StratejiSearche-notes-$Version.md"
     Set-Content $notesFile $Notes -Encoding UTF8
@@ -69,15 +87,24 @@ if ($Notes) {
 vpk @packArgs
 if ($LASTEXITCODE -ne 0) { throw 'Paketleme başarısız.' }
 
-# 5) Git: sürümü kaydet ve etiketle (push yapılmaz)
-if (-not $NoGit) {
-    git -C $root add $proj
-    git -C $root commit -m "Sürüm $Version" | Out-Null
-    git -C $root tag "v$Version"
+if ($Local) {
+    Write-Host "Yerel paket hazır: $OutDir (GitHub'a yüklenmedi)" -ForegroundColor Green
+    return
 }
 
+# 5) Git: sürümü kaydet, etiketle, GitHub'a gönder
+git -C $root add $proj
+git -C $root commit -m "Sürüm $Version" | Out-Null
+git -C $root tag "v$Version"
+git -C $root push origin HEAD "v$Version"
+if ($LASTEXITCODE -ne 0) { throw 'git push başarısız.' }
+
+# 6) GitHub Releases'a yükle ve yayınla
+vpk upload github --repoUrl $Repo --token $token --outputDir $OutDir `
+    --publish --releaseName "StratejiSearche $Version" --tag "v$Version"
+if ($LASTEXITCODE -ne 0) { throw 'GitHub yüklemesi başarısız.' }
+
 Write-Host ''
-Write-Host "Sürüm $Version hazır." -ForegroundColor Green
-Write-Host "  Kurulum dosyası : $(Join-Path $Feed 'StratejiSearche-win-Setup.exe')"
-Write-Host "  Güncelleme yeri : $Feed"
-Write-Host 'Kurulu program bir sonraki açılışta güncellemeyi önerecek.'
+Write-Host "Sürüm $Version yayınlandı: $Repo/releases/tag/v$Version" -ForegroundColor Green
+Write-Host "Kurulum dosyası: $Repo/releases/latest/download/StratejiSearche-win-Setup.exe"
+Write-Host 'Kurulu programlar bir sonraki açılışta güncellemeyi önerecek.'
