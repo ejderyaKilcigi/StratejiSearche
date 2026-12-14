@@ -39,7 +39,10 @@ $token = $null
 if (-not $Local) {
     $token = $env:GITHUB_TOKEN
     if (-not $token) {
-        $cred = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
+        $credFile = [IO.Path]::GetTempFileName()
+        [IO.File]::WriteAllText($credFile, "protocol=https`nhost=github.com`n`n")
+        $cred = cmd /c "git credential fill < `"$credFile`" 2>nul"
+        Remove-Item $credFile
         $token = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
     }
     if (-not $token) { throw 'GitHub girişi bulunamadı. Önce bir kez "git push" yapın ya da GITHUB_TOKEN ayarlayın.' }
