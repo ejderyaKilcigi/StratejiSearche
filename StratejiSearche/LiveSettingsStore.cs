@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using StratejiSearche.Core;
@@ -165,7 +165,7 @@ public class LiveSettingsForm : Form
     private readonly TextBox _key = new() { Width = 420, UseSystemPasswordChar = true };
     private readonly TextBox _secret = new() { Width = 420, UseSystemPasswordChar = true };
     private readonly TextBox _pass = new() { Width = 420, UseSystemPasswordChar = true };
-    private readonly Label _passLabel = new() { Text = "OKX parolası (passphrase):", AutoSize = true, Margin = new Padding(3, 7, 8, 0) };
+    private readonly Label _passLabel = new() { Text = "OKX parolası (passphrase):", AutoSize = true, Margin = new Padding(3, 3, 8, 3) };
     private readonly CheckBox _show = new() { Text = "Göster", AutoSize = true };
     private readonly NumericUpDown _margin = new() { Minimum = 1, Maximum = 1_000_000, DecimalPlaces = 2, Increment = 5, Width = 110, ThousandsSeparator = true };
     private readonly NumericUpDown _maxPos = new() { Minimum = 5, Maximum = 10_000_000, DecimalPlaces = 2, Increment = 50, Width = 110, ThousandsSeparator = true };
@@ -199,16 +199,26 @@ public class LiveSettingsForm : Form
                    "Anahtarlar bu bilgisayarda Windows şifrelemesiyle saklanır, hiçbir günlüğe yazılmaz."
         };
 
+        // Satır ve sütunlar sabit verilir: gizlenen (OKX'e özel) satırlar diğerlerini kaydırmaz
         var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        int row = 0;
         void Row(Control label, Control c)
         {
-            grid.Controls.Add(label);
-            grid.Controls.Add(c);
+            label.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            if (label is Label l) l.TextAlign = ContentAlignment.MiddleLeft;
+            c.Anchor = AnchorStyles.Left;
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            grid.Controls.Add(label, 0, row);
+            grid.Controls.Add(c, 1, row);
+            row++;
         }
-        Label L(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(3, 7, 8, 0) };
+        Label L(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(3, 3, 8, 3) };
         Row(L("Borsa:"), _exchange);
         Row(L("Piyasa:"), _market);
-        Row(L(""), _okxDemo);
+        var demoLabel = L("");
+        Row(demoLabel, _okxDemo);
         Row(L("API anahtarı:"), _key);
         Row(L("Gizli anahtar:"), _secret);
         Row(_passLabel, _pass);
