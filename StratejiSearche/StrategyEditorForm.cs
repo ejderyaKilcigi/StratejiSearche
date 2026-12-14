@@ -9,47 +9,90 @@ namespace StratejiSearche;
 /// <summary>Bir operand (indikatör / fiyat / sabit) seçmek ve parametrelerini girmek için kutu.</summary>
 public class OperandEditor : GroupBox
 {
-    private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 26, Width = 270 };
-    private readonly ComboBox _output = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 60, Width = 270 };
+    private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _output = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     /// <summary>En fazla parametre sayısı (PMax, TOTT, SOTT: 4).</summary>
     public const int MaxParams = 4;
     private readonly Label[] _labels = new Label[MaxParams];
     private readonly NumericUpDown[] _nums = new NumericUpDown[MaxParams];
     /// <summary>Seçim parametreleri (ör. MA tipi) için sayı kutusunun yerinde gösterilen liste.</summary>
     private readonly ComboBox[] _choices = new ComboBox[MaxParams];
-    private readonly Label _tfLabel = new() { Left = 12, Top = 230, Width = 120, Height = 23, Text = "Zaman dilimi" };
-    private readonly ComboBox _tf = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 135, Top = 226, Width = 147 };
+    private readonly Label _tfLabel = new() { Text = "Zaman dilimi" };
+    private readonly ComboBox _tf = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private bool _loading;
 
+    /// <summary>
+    /// Kutular yazı boyutuna göre yerleşir (tablo düzeni): yüksek DPI ya da büyük yazıda kesilmez. Satır sayısı sabittir;
+    /// gösterge değişince kutu boyu değişmez, kullanılmayan parametre satırı boş kalır.
+    /// </summary>
     public OperandEditor(string title)
     {
         Text = title;
-        Size = new Size(295, 268);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(6, 4, 6, 6);
+
+        var tbl = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Padding = new Padding(2)
+        };
+        tbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        tbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         foreach (var info in IndicatorCatalog.All) _kind.Items.Add(info.Name);
-        Controls.Add(_kind);
-        Controls.Add(_output);
+        _kind.Width = Math.Max(S(270), WidestItem(_kind));
+        _output.Width = _kind.Width;
+        tbl.Controls.Add(_kind, 0, 0);
+        tbl.SetColumnSpan(_kind, 2);
+        var outCell = Holder(_output);
+        tbl.Controls.Add(outCell, 0, 1);
+        tbl.SetColumnSpan(outCell, 2);
 
         for (int i = 0; i < MaxParams; i++)
         {
-            _labels[i] = new Label { Left = 12, Top = 98 + i * 33, Width = 120, Height = 23 };
-            _nums[i] = new NumericUpDown { Left = 135, Top = 94 + i * 33, Width = 120 };
-            _choices[i] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 135, Top = 94 + i * 33, Width = 147, Visible = false };
-            Controls.Add(_labels[i]);
-            Controls.Add(_nums[i]);
-            Controls.Add(_choices[i]);
+            _labels[i] = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 3, 8, 3), MinimumSize = new Size(S(110), 0) };
+            _nums[i] = new NumericUpDown { Width = S(120), Margin = new Padding(0) };
+            _choices[i] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(147), Visible = false, Margin = new Padding(0) };
+            // sayı kutusu ile seçim listesi aynı hücrede; hücre ikisi gizliyken de yüksekliğini korur
+            var cell = new FlowLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(3),
+                MinimumSize = new Size(0, Math.Max(_nums[i].PreferredSize.Height, _choices[i].PreferredSize.Height))
+            };
+            cell.Controls.Add(_nums[i]);
+            cell.Controls.Add(_choices[i]);
+            tbl.Controls.Add(_labels[i], 0, 2 + i);
+            tbl.Controls.Add(cell, 1, 2 + i);
         }
 
         foreach (var tf in MultiTimeframe.Names) _tf.Items.Add(MultiTimeframe.DisplayName(tf));
         _tf.SelectedIndex = 0;
-        Controls.Add(_tfLabel);
-        Controls.Add(_tf);
+        _tf.Width = Math.Max(S(147), WidestItem(_tf));
+        _tfLabel.AutoSize = true;
+        _tfLabel.Anchor = AnchorStyles.Left;
+        _tfLabel.Margin = new Padding(3, 3, 8, 3);
+        tbl.Controls.Add(_tfLabel, 0, 2 + MaxParams);
+        tbl.Controls.Add(Holder(_tf), 1, 2 + MaxParams);
+        Controls.Add(tbl);
         new ToolTip().SetToolTip(_tf,
             "Göstergeyi daha büyük bir zaman diliminde hesapla (ör. 1s grafikte 4s EMA ile trend filtresi).\n" +
             "Yalnızca kapanmış büyük mumlar kullanılır, ileriye bakılmaz. Grafikten küçük ya da eşit seçilirse grafiğin zaman dilimi kullanılır.");
 
         _kind.SelectedIndexChanged += (_, _) => { if (!_loading) RefreshFields(null); };
         Value = Operand.Of(IndicatorKind.Price);
+    }
+
+    /// <summary>Kontrol gizlendiğinde de yüksekliğini koruyan hücre (kutu boyu ve satırların yeri değişmez).</summary>
+    private static FlowLayoutPanel Holder(Control c)
+    {
+        c.Margin = new Padding(0);
+        var p = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(3),
+            MinimumSize = new Size(0, c.PreferredSize.Height)
+        };
+        p.Controls.Add(c);
+        return p;
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -83,6 +126,7 @@ public class OperandEditor : GroupBox
         foreach (var name in info.Outputs) _output.Items.Add(name);
         _output.SelectedIndex = source != null && source.Output >= 0 && source.Output < info.Outputs.Length
             ? source.Output : 0;
+        // gizlenen kutunun hücresi yerini korur: kutu boyu ve diğer satırların yeri değişmez
         _output.Visible = info.Outputs.Length > 1;
         _tf.Visible = _tfLabel.Visible = info.Kind != IndicatorKind.Constant;
 
@@ -90,7 +134,7 @@ public class OperandEditor : GroupBox
         {
             bool has = i < info.Params.Length;
             var p = has ? info.Params[i] : null;
-            _labels[i].Visible = has;
+            _labels[i].Text = has ? p!.Name : "";
             _nums[i].Visible = has && p!.Choices == null;
             _choices[i].Visible = has && p!.Choices != null;
             if (!has) continue;
@@ -139,7 +183,7 @@ public class RuleGroupPanel : Panel
 
     public RuleGroupPanel(string hint)
     {
-        _hint = new Label { Text = hint, Dock = DockStyle.Top, Height = 34, Padding = new Padding(2, 6, 2, 0) };
+        _hint = new WrapLabel { Text = hint, Padding = new Padding(2, 6, 2, 4) };
         _mode.Items.Add("Tüm koşullar sağlanmalı (VE)");
         _mode.Items.Add("Koşullardan biri yeterli (VEYA)");
         _mode.SelectedIndex = 0;
@@ -352,30 +396,39 @@ public class GroupDialog : Form
 {
     public GroupDialog(RuleGroup g)
     {
-        AutoScaleDimensions = new SizeF(7F, 15F);
-        AutoScaleMode = AutoScaleMode.Font;
+        AutoScaleMode = AutoScaleMode.None;   // ölçüler yazı boyutundan hesaplanır
         Text = "Koşul grubu";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(460, 200);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(8);
 
-        var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 36, Width = 430 };
+        var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         mode.Items.Add("Tüm koşullar sağlanmalı (VE)");
         mode.Items.Add("Koşullardan biri yeterli (VEYA)");
         mode.SelectedIndex = g.MatchAll ? 0 : 1;
-        var negate = new CheckBox { Text = "DEĞİL: grubun sonucunu tersine çevir", Left = 12, Top = 76, AutoSize = true, Checked = g.Negate };
+        mode.Width = Math.Max(S(430), WidestItem(mode));
+        var negate = new CheckBox { Text = "DEĞİL: grubun sonucunu tersine çevir", AutoSize = true, Checked = g.Negate, Margin = new Padding(3, 8, 3, 3) };
         var info = new Label
         {
             Text = "Ör. 'DEĞİL (Fiyat > EMA 200 VE RSI > 70)' bu iki koşul birlikte sağlanmadığında doğrudur.",
-            Left = 12, Top = 106, Width = 430, Height = 40
+            AutoSize = true, MaximumSize = new Size(mode.Width, 0), Margin = new Padding(3, 6, 3, 3)
         };
-        var btnOk = new Button { Text = "Tamam", Left = 250, Top = 152, Width = 90, Height = 34, DialogResult = DialogResult.OK };
-        var btnCancel = new Button { Text = "İptal", Left = 352, Top = 152, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
+        var (btnOk, btnCancel, buttons) = DialogButtons();
         AcceptButton = btnOk;
         CancelButton = btnCancel;
-        Controls.AddRange(new Control[] { new Label { Text = "Grup kuralı", Left = 12, Top = 12, AutoSize = true }, mode, negate, info, btnOk, btnCancel });
+
+        var root = Column();
+        root.Location = new Point(Padding.Left, Padding.Top);
+        root.Controls.Add(new Label { Text = "Grup kuralı", AutoSize = true });
+        root.Controls.Add(mode);
+        root.Controls.Add(negate);
+        root.Controls.Add(info);
+        root.Controls.Add(buttons);
+        Controls.Add(root);
 
         btnOk.Click += (_, _) =>
         {
@@ -391,64 +444,75 @@ public class ConditionDialog : Form
 {
     private readonly OperandEditor _left = new("Sol taraf");
     private readonly OperandEditor _right = new("Sağ taraf");
-    private readonly ComboBox _op = new() { DropDownStyle = ComboBoxStyle.DropDownList, Left = 312, Top = 95, Width = 220 };
-    private readonly NumericUpDown _within = new() { Minimum = 1, Maximum = 500, Left = 480, Top = 305, Width = 80 };
+    private readonly ComboBox _op = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly NumericUpDown _within = new() { Minimum = 1, Maximum = 500 };
     private readonly NumericUpDown _tol = new()
     {
         Minimum = 0,
         Maximum = 10,
         DecimalPlaces = 3,
-        Increment = 0.01m,
-        Left = 480,
-        Top = 343,
-        Width = 80
+        Increment = 0.01m
     };
 
     public Condition Result { get; private set; }
 
     public ConditionDialog(Condition c)
     {
-        AutoScaleDimensions = new SizeF(7F, 15F);
-        AutoScaleMode = AutoScaleMode.Font;
+        AutoScaleMode = AutoScaleMode.None;   // ölçüler yazı boyutundan hesaplanır
         Text = "Koşul";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(850, 473);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(8);
         Result = c;
 
-        _left.Location = new Point(10, 10);
-        _right.Location = new Point(545, 10);
-
         foreach (var (_, text) in IndicatorCatalog.Comparators) _op.Items.Add(text);
+        _op.Width = Math.Max(S(220), WidestItem(_op));
+        _within.Width = S(80);
+        _tol.Width = S(80);
 
-        var btnOk = new Button { Text = "Tamam", Left = 640, Top = 423, Width = 90, Height = 34, DialogResult = DialogResult.OK };
-        var btnCancel = new Button { Text = "İptal", Left = 745, Top = 423, Width = 90, Height = 34, DialogResult = DialogResult.Cancel };
-        AcceptButton = btnOk;
-        CancelButton = btnCancel;
+        // üst sıra: sol operand | karşılaştırma | sağ operand
+        var top = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
+        for (int i = 0; i < 3; i++) top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var mid = Column();
+        mid.Margin = new Padding(10, S(60), 10, 3);
+        mid.Controls.Add(new Label { Text = "Karşılaştırma", AutoSize = true });
+        mid.Controls.Add(_op);
+        _left.Anchor = _right.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        top.Controls.Add(_left, 0, 0);
+        top.Controls.Add(mid, 1, 0);
+        top.Controls.Add(_right, 2, 0);
 
-        Controls.Add(_left);
-        Controls.Add(_right);
-        Controls.Add(Lbl("Karşılaştırma", 312, 70));
-        Controls.Add(_op);
+        var opts = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Margin = new Padding(0, 8, 0, 0) };
+        opts.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        opts.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        opts.Controls.Add(new Label { Text = "Koşul son kaç mum içinde gerçekleşmiş olabilir:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        opts.Controls.Add(_within, 1, 0);
+        opts.Controls.Add(new Label { Text = "Eşitlik toleransı (%):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        opts.Controls.Add(_tol, 1, 1);
 
-        Controls.Add(Lbl("Koşul son kaç mum içinde gerçekleşmiş olabilir:", 12, 309));
-        Controls.Add(_within);
-        Controls.Add(Lbl("Eşitlik toleransı (%):", 12, 347));
-        Controls.Add(_tol);
-
-        Controls.Add(new Label
+        var info = new Label
         {
             Text = "1 = sadece son kapanan mum. İki kesişimin aynı mumda olması nadirdir; " +
                    "birden fazla koşulu birleştirirken 2-5 gibi bir değer kullanabilirsin.",
-            Left = 12,
-            Top = 381,
-            Width = 610,
-            Height = 60
-        });
-        Controls.Add(btnOk);
-        Controls.Add(btnCancel);
+            AutoSize = true,
+            MaximumSize = new Size(S(610), 0),
+            Margin = new Padding(3, 6, 3, 3)
+        };
+        var (btnOk, btnCancel, buttons) = DialogButtons();
+        AcceptButton = btnOk;
+        CancelButton = btnCancel;
+
+        var root = Column();
+        root.Location = new Point(Padding.Left, Padding.Top);
+        root.Controls.Add(top);
+        root.Controls.Add(opts);
+        root.Controls.Add(info);
+        root.Controls.Add(buttons);
+        Controls.Add(root);
 
         _left.Value = c.Left;
         _right.Value = c.Right;
@@ -468,22 +532,20 @@ public class ConditionDialog : Form
         };
         Theme.Attach(this);
     }
-
-    private static Label Lbl(string text, int x, int y) => new() { Text = text, Left = x, Top = y, AutoSize = true };
 }
 
 // ===================================================================== Strateji Editörü
 public class StrategyEditorForm : Form
 {
     private readonly ListBox _list = new() { Dock = DockStyle.Fill, DisplayMember = "Name", IntegralHeight = false };
-    private readonly TextBox _name = new() { Width = 320 };
+    private readonly TextBox _name = new() { Width = S(320) };
     private readonly Panel _right = new() { Dock = DockStyle.Fill };
     private readonly RuleGroupPanel _longEntry, _longExit, _shortEntry, _shortExit;
     private readonly RuleGroupPanel _when;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
     private readonly TabPage _whenPage = new("EĞER Koşulu");
     private readonly ListBox _branchList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-    private readonly TextBox _branchName = new() { Width = 220 };
+    private readonly TextBox _branchName = new() { Width = S(220) };
     private readonly CheckBox _closeOnChange = new() { Text = "Dal değişince açık pozisyonu kapat", AutoSize = true, Margin = new Padding(14, 9, 3, 0) };
     private readonly Button _btnBranchDel, _btnBranchUp, _btnBranchDown;
     /// <summary>Düzenlenen dal: 0..n-1 = EĞER / DEĞİLSE EĞER dalı, -1 = ana kurallar (DEĞİLSE).</summary>
@@ -500,10 +562,11 @@ public class StrategyEditorForm : Form
 
     public StrategyEditorForm(string? initialName)
     {
-        AutoScaleDimensions = new SizeF(7F, 15F);
-        AutoScaleMode = AutoScaleMode.Font;
+        AutoScaleMode = AutoScaleMode.None;   // ölçüler yazı boyutundan hesaplanır (yüksek DPI / büyük yazı)
         Text = "Strateji Editörü";
-        ClientSize = new Size(1150, 820);
+        var work = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1600, 1000);
+        ClientSize = new Size(Math.Min(S(1150), work.Width - 40), Math.Min(S(820), work.Height - 60));
+        MinimumSize = new Size(Math.Min(S(800), work.Width), Math.Min(S(560), work.Height));
         StartPosition = FormStartPosition.CenterParent;
 
         StrategyStore.EnsureSamples();
@@ -539,11 +602,9 @@ public class StrategyEditorForm : Form
         AddTab(tabs, "Short Çıkış", _shortExit);
 
         // --- Koşul dalları (EĞER / DEĞİLSE EĞER / DEĞİLSE)
-        var branchBar = new Panel { Dock = DockStyle.Top, Height = 165, Padding = new Padding(6, 2, 6, 4) };
-        var branchTitle = new Label
+        var branchBar = new Panel { Dock = DockStyle.Top, Padding = new Padding(6, 2, 6, 4) };
+        var branchTitle = new WrapLabel
         {
-            Dock = DockStyle.Top,
-            Height = 22,
             Text = "Koşul dalları (EĞER / DEĞİLSE EĞER / DEĞİLSE) — her mumda yukarıdan aşağı denenir, koşulu sağlanan ilk dalın kuralları kullanılır:"
         };
         var branchButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(0, 4, 0, 0) };
@@ -572,6 +633,14 @@ public class StrategyEditorForm : Form
         branchBar.Controls.Add(_branchList);
         branchBar.Controls.Add(branchButtons);
         branchBar.Controls.Add(branchTitle);
+        void FitBranchBar()
+        {
+            int h = branchTitle.Height + branchButtons.Height + _branchList.ItemHeight * 4 + 8 + branchBar.Padding.Vertical;
+            if (branchBar.Height != h) branchBar.Height = h;
+        }
+        branchTitle.SizeChanged += (_, _) => FitBranchBar();
+        branchButtons.SizeChanged += (_, _) => FitBranchBar();
+        Load += (_, _) => FitBranchBar();
         new ToolTip().SetToolTip(btnBranchAdd,
             "Koşullu bir dal ekler: EĞER [koşul] sağlanıyorsa bu dalın giriş/çıkış kuralları kullanılır.\n" +
             "Ör. EĞER ADX > 25 (trend) → EMA kesişimi; DEĞİLSE (yatay piyasa) → RSI ortalamaya dönüş.\n" +
@@ -590,11 +659,10 @@ public class StrategyEditorForm : Form
             RefreshBranchList();
         };
 
-        var bottomHelp = new Label
+        var bottomHelp = new WrapLabel
         {
             Dock = DockStyle.Bottom,
-            Height = 50,
-            Padding = new Padding(6, 6, 6, 0),
+            Padding = new Padding(6, 6, 6, 6),
             Text = "Sabit stop-loss, take-profit, kaldıraç ve komisyon ana ekrandan ayarlanır; iz süren stop stratejiye kaydedilir. Her değişiklik otomatik kaydedilir; " +
                    "strateji adını değiştirdiysen 'Adı Kaydet'e bas."
         };
@@ -614,7 +682,7 @@ public class StrategyEditorForm : Form
         _right.Controls.Add(topBar);
 
         // --- Sol taraf
-        var left = new Panel { Dock = DockStyle.Left, Width = 270, Padding = new Padding(6) };
+        var left = new Panel { Dock = DockStyle.Left, Width = S(270), Padding = new Padding(6) };
         var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true };
         var btnNew = FitButton("Yeni", 70);
         var btnCopy = FitButton("Kopyala", 70);
@@ -624,7 +692,7 @@ public class StrategyEditorForm : Form
         leftButtons.Controls.Add(btnDelete);
         left.Controls.Add(_list);
         left.Controls.Add(leftButtons);
-        left.Controls.Add(new Label { Text = "Stratejiler", Dock = DockStyle.Top, Height = 24 });
+        left.Controls.Add(new WrapLabel { Text = "Stratejiler", Padding = new Padding(0, 0, 0, 4) });
 
         Controls.Add(_right);
         Controls.Add(left);
@@ -866,25 +934,85 @@ public class StrategyEditorForm : Form
 /// <summary>Yazıya göre büyüyen düğme: yüksek DPI ya da büyük yazı tipinde metin kesilmez, düğme kaybolmaz.</summary>
 internal static class EditorUi
 {
+    /// <summary>
+    /// %100 ölçekte (Segoe UI 9, 15 piksel satır) düşünülmüş bir ölçüyü geçerli yazı boyutuna çevirir.
+    /// Yüksek DPI ya da büyük yazı tipinde kutular yazıyla birlikte büyür.
+    /// </summary>
+    public static int S(int px) => (int)Math.Round(px * Control.DefaultFont.Height / 15.0);
+
+    /// <summary>Listedeki en uzun öğenin sığacağı genişlik (açılır ok dahil).</summary>
+    public static int WidestItem(ComboBox cb)
+    {
+        int w = 0;
+        foreach (var it in cb.Items) w = Math.Max(w, TextRenderer.MeasureText(it?.ToString() ?? "", cb.Font).Width);
+        return w + SystemInformation.VerticalScrollBarWidth + 12;
+    }
+
     public static Button FitButton(string text, int minWidth) => new()
     {
         Text = text,
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(minWidth, 30),
+        MinimumSize = new Size(S(minWidth), S(30)),
         Padding = new Padding(6, 2, 6, 2),
         Margin = new Padding(3)
     };
+
+    /// <summary>Alt alta dizilen, içeriğine göre boyutlanan sütun.</summary>
+    public static FlowLayoutPanel Column() => new()
+    {
+        FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0)
+    };
+
+    /// <summary>Pencerenin sağ altındaki Tamam / İptal düğmeleri.</summary>
+    public static (Button Ok, Button Cancel, FlowLayoutPanel Panel) DialogButtons()
+    {
+        var ok = FitButton("Tamam", 90);
+        ok.DialogResult = DialogResult.OK;
+        var cancel = FitButton("İptal", 90);
+        cancel.DialogResult = DialogResult.Cancel;
+        var panel = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.RightToLeft, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0, 8, 0, 0)
+        };
+        panel.Controls.Add(cancel);
+        panel.Controls.Add(ok);
+        return (ok, cancel, panel);
+    }
+}
+
+/// <summary>Üste yapışan, genişliğe göre satır kırıp yüksekliğini yazıya göre ayarlayan etiket (yazı kesilmez).</summary>
+internal sealed class WrapLabel : Label
+{
+    public WrapLabel()
+    {
+        AutoSize = false;
+        Dock = DockStyle.Top;
+    }
+
+    private void FitHeight()
+    {
+        if (Width <= Padding.Horizontal) return;
+        var size = TextRenderer.MeasureText(Text, Font, new Size(Width - Padding.Horizontal, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+        int h = size.Height + Padding.Vertical + 2;
+        if (Height != h) Height = h;
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); FitHeight(); }
+    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); FitHeight(); }
+    protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); FitHeight(); }
 }
 
 /// <summary>Stratejinin iz süren stop ayarı (çıkış koşullarına ek; hangisi önce gelirse).</summary>
 public class TrailingStopPanel : FlowLayoutPanel
 {
-    private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
-    private readonly NumericUpDown _value = new() { Minimum = 0.1m, Maximum = 50, DecimalPlaces = 2, Increment = 0.5m, Width = 70 };
+    private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(150) };
+    private readonly NumericUpDown _value = new() { Minimum = 0.1m, Maximum = 50, DecimalPlaces = 2, Increment = 0.5m, Width = S(80) };
     private readonly Label _valueLabel = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0) };
     private readonly Label _atrLabel = new() { AutoSize = true, Margin = new Padding(8, 7, 3, 0), Text = "ATR periyodu:" };
-    private readonly NumericUpDown _atr = new() { Minimum = 1, Maximum = 500, Value = 14, Width = 60 };
+    private readonly NumericUpDown _atr = new() { Minimum = 1, Maximum = 500, Value = 14, Width = S(70) };
     private readonly CheckBox _long = new() { Text = "Long", AutoSize = true, Margin = new Padding(10, 6, 3, 0) };
     private readonly CheckBox _short = new() { Text = "Short", AutoSize = true, Margin = new Padding(3, 6, 3, 0) };
     private TrailingStopConfig? _cfg;
