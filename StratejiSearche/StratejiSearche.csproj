@@ -7,6 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Sürüm: release.ps1 yayın sırasında -p:Version=... ile geçersiz kılar -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Version>1.0.0</Version>
     <Product>StratejiSearche</Product>
     <Company>StratejiSearche</Company>
@@ -16,6 +17,10 @@
     <PackageReference Include="ScottPlot.WinForms" Version="5.1.59" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
     <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="StratejiSearche.app.ico" />
   </ItemGroup>
 
   <ItemGroup>
