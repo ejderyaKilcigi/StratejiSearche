@@ -141,6 +141,15 @@ public partial class MarketWatchForm : Form
         btnLab.Margin = new Padding(12, 3, 3, 3);
         btnLab.Click += (_, _) => Form1.ShowSingle();
         new ToolTip().SetToolTip(btnLab, "Backtest, parametre taraması, stres testi ve paper trading");
+        var btnUpdate = AutoButton("🔄 Güncellemeyi kontrol et");
+        btnUpdate.Margin = new Padding(12, 3, 3, 3);
+        btnUpdate.Click += async (_, _) =>
+        {
+            btnUpdate.Enabled = false;
+            try { await UpdateService.CheckManualAsync(this); }
+            finally { btnUpdate.Enabled = true; }
+        };
+        new ToolTip().SetToolTip(btnUpdate, $"Kurulu sürüm: v{UpdateService.CurrentVersionText}");
         btnInd.Margin = new Padding(12, 3, 3, 3);
         top.Controls.Add(_txtSymbol);
         top.Controls.Add(btnGo);
@@ -161,6 +170,7 @@ public partial class MarketWatchForm : Form
         top.Controls.Add(CreateAlertButton());
         top.Controls.Add(CreateWalletButton());
         top.Controls.Add(btnLab);
+        top.Controls.Add(btnUpdate);
         top.Controls.Add(_lblStatus);
 
         _txtSymbol.Margin = new Padding(3, 5, 3, 3);

@@ -80,8 +80,7 @@ internal static class UpdateService
         }
         catch { return; }
 
-        // Önceki oturumda indirilmiş ama uygulanmamış bir güncelleme varsa onu öner
-        UpdateInfo? info = null;
+        UpdateInfo? info;
         try
         {
             var check = Task.Run(() => mgr.CheckForUpdatesAsync());
@@ -89,15 +88,44 @@ internal static class UpdateService
             info = check.Result;
         }
         catch { return; }
-        if (info is null) return;
+        if (info is not null) PromptAndApply(mgr, info, null);
+    }
 
+    /// <summary>"Güncellemeyi kontrol et" düğmesi: sonucu her durumda kullanıcıya bildirir.</summary>
+    public static async Task CheckManualAsync(IWin32Window? owner)
+    {
+        UpdateManager mgr;
+        try { mgr = CreateManager(); }
+        catch (Exception ex) { Info(owner, "Güncelleme kaynağına ulaşılamadı.\n\n" + ex.Message, MessageBoxIcon.Warning); return; }
+        if (!mgr.IsInstalled)
+        {
+            Info(owner, "Program Visual Studio'dan (kurulu olmadan) çalışıyor; güncelleme yalnızca kurulu sürümde yapılır.",
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        UpdateInfo? info;
+        try { info = await mgr.CheckForUpdatesAsync(); }
+        catch (Exception ex) { Info(owner, "Güncelleme kontrol edilemedi. İnternet bağlantını kontrol et.\n\n" + ex.Message, MessageBoxIcon.Warning); return; }
+
+        if (info is null)
+            Info(owner, $"En güncel sürümü kullanıyorsun (v{mgr.CurrentVersion}).", MessageBoxIcon.Information);
+        else
+            PromptAndApply(mgr, info, owner);
+    }
+
+    static void Info(IWin32Window? owner, string text, MessageBoxIcon icon) =>
+        MessageBox.Show(owner, text, "Güncelleme", MessageBoxButtons.OK, icon);
+
+    static void PromptAndApply(UpdateManager mgr, UpdateInfo info, IWin32Window? owner)
+    {
         var newVer = info.TargetFullRelease.Version;
         var notes = info.TargetFullRelease.NotesMarkdown;
         var msg = $"StratejiSearche için yeni bir sürüm var.\n\n" +
                   $"Kurulu sürüm:  {mgr.CurrentVersion}\nYeni sürüm:     {newVer}\n" +
                   (string.IsNullOrWhiteSpace(notes) ? "" : $"\nYenilikler:\n{Trim(notes, 600)}\n") +
                   "\nŞimdi güncellensin mi? (Ayarların, stratejilerin ve cüzdanın korunur.)";
-        if (MessageBox.Show(msg, "Güncelleme var", MessageBoxButtons.YesNo, MessageBoxIcon.Information)
+        if (MessageBox.Show(owner, msg, "Güncelleme var", MessageBoxButtons.YesNo, MessageBoxIcon.Information)
             != DialogResult.Yes) return;
 
         using var form = new UpdateProgressForm(newVer.ToString());
@@ -113,9 +141,9 @@ internal static class UpdateService
             catch (Exception ex) { error = ex; }
             form.Close();
         };
-        form.ShowDialog();
+        form.ShowDialog(owner);
         if (error is not null)
-            MessageBox.Show("Güncelleme yapılamadı, mevcut sürümle devam ediliyor.\n\n" + error.Message,
+            MessageBox.Show(owner, "Güncelleme yapılamadı, mevcut sürümle devam ediliyor.\n\n" + error.Message,
                 "Güncelleme", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 

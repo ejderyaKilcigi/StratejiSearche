@@ -20,7 +20,8 @@ param(
     [switch]$Local
 )
 
-$ErrorActionPreference = 'Stop'
+# git/vpk bilgi mesajlarını stderr'e yazar; hata kontrolü $LASTEXITCODE ile yapılır
+$ErrorActionPreference = 'Continue'
 $root = $PSScriptRoot
 $proj = Join-Path $root 'StratejiSearche\StratejiSearche.csproj'
 $publishDir = Join-Path $root 'publish'
@@ -98,6 +99,7 @@ if ($Local) {
 # 5) Git: sürümü kaydet, etiketle, GitHub'a gönder
 git -C $root add $proj
 git -C $root commit -m "Sürüm $Version" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'git commit başarısız.' }
 git -C $root tag "v$Version"
 git -C $root push origin HEAD "v$Version"
 if ($LASTEXITCODE -ne 0) { throw 'git push başarısız.' }
