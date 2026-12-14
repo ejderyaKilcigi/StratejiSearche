@@ -548,6 +548,18 @@ public class AssetDataService : ILiveCandleSource
         GetCandlesAsync(symbol, interval, fromOpenUtc, DateTime.UtcNow + span, ct);
 
     /// <summary>
+    /// Borsalar 7/24 açık değil: istenen mum sayısına ulaşmak için takvimde ne kadar geriye gidilmeli.
+    /// Günlükte yılda ~252 işlem günü (×1,6); gün içinde günde ~8 saat ve hafta sonu tatili (×5).
+    /// Yahoo'nun geriye gidiş sınırı yine geçerlidir.
+    /// </summary>
+    public static double YahooRangeFactor(string interval) => interval switch
+    {
+        "1d" => 1.6,
+        "1w" => 1.1,
+        _ => 5.0
+    };
+
+    /// <summary>
     /// Grafik geçmişi: sadece kapanmış mumlar. Binance verisi yerel önbellekten (CandleRepository) gelir,
     /// diğer kaynaklar her seferinde indirilir.
     /// </summary>
@@ -557,6 +569,8 @@ public class AssetDataService : ILiveCandleSource
             return await repo.GetCandlesAsync(symbol, interval, startUtc, null, ct);
         var span = AlertEvaluator.IntervalSpan(interval);
         var now = DateTime.UtcNow;
+        if (AssetCatalog.Classify(symbol) == AssetSource.Yahoo)
+            startUtc = now - TimeSpan.FromTicks((long)((now - startUtc).Ticks * YahooRangeFactor(interval)));
         var all = await GetCandlesAsync(symbol, interval, startUtc, now + span, ct);
         return all.Where(c => c.OpenTime + span <= now).ToList();
     }
