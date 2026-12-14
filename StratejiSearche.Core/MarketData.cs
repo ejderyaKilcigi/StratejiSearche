@@ -18,6 +18,7 @@ public class MarketDataService
     };
 
     private readonly YahooFinanceService _yahoo = new();
+    private readonly TradingViewService _tv = new();
     private readonly Lazy<DominanceService> _dominance = new(() => new DominanceService());
 
     /// <summary>
@@ -75,7 +76,14 @@ public class MarketDataService
         switch (AssetCatalog.Classify(symbol))
         {
             case AssetSource.Yahoo: return await _yahoo.GetTickerAsync(symbol, ct);
-            case AssetSource.Dominance: return await _dominance.Value.GetTickerAsync(symbol, ct);
+            case AssetSource.Dominance:
+                try
+                {
+                    var tv = await _tv.GetTickerAsync(symbol, ct);
+                    if (tv != null) return tv;
+                }
+                catch (Exception) when (!ct.IsCancellationRequested) { /* yedek: CoinGecko */ }
+                return AssetCatalog.DominanceKey(symbol) is { Length: > 0 } ? await _dominance.Value.GetTickerAsync(symbol, ct) : null;
         }
         using var resp = await Http.GetAsync("/api/v3/ticker/24hr?symbol=" + Uri.EscapeDataString(symbol.Trim().ToUpperInvariant()), ct);
         if (!resp.IsSuccessStatusCode) return null;

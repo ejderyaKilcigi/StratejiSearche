@@ -9,7 +9,7 @@ namespace StratejiSearche;
 /// Üstte sembol / zaman dilimi / göstergeler, ortada fiyat grafiği ve osilatör panelleri,
 /// sağda gruplu izleme listesi (son fiyat, 24s değişim) ve seçili sembolün özeti.
 /// Kripto çiftleri Binance'ten, Borsa İstanbul ve yabancı borsa hisseleri Yahoo Finance'ten,
-/// piyasa hakimiyeti (BTC.D, USDT.D) CoinGecko'dan okunur. Sadece herkese açık veri; emir gönderilmez.
+/// piyasa hakimiyeti (BTC.D, USDT.D) ve toplam piyasa değeri TradingView'den okunur. Sadece herkese açık veri; emir gönderilmez.
 /// </summary>
 public partial class MarketWatchForm : Form
 {
@@ -952,9 +952,8 @@ public partial class MarketWatchForm : Form
         _detRange.Text = $"24s en yüksek: {FormatPrice(t.HighPrice)}    en düşük: {FormatPrice(t.LowPrice)}";
         if (AssetCatalog.Classify(s) == AssetSource.Dominance)
         {
-            _detRange.Text = $"24s en yüksek: %{t.HighPrice:0.00}    en düşük: %{t.LowPrice:0.00}";
-            var since = _assets.Dominance.HistoryStart(s);
-            _detVol.Text = since == null ? "" : $"Yerel kayıt başlangıcı: {since.Value.ToLocalTime():dd.MM.yyyy HH:mm}";
+            _detRange.Text = $"Gün içi en yüksek: {FormatPrice(t.HighPrice)}    en düşük: {FormatPrice(t.LowPrice)}";
+            _detVol.Text = "";
             return;
         }
         if (AssetCatalog.Classify(s) == AssetSource.Yahoo)

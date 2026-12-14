@@ -23,7 +23,10 @@ public record AssetSuggestion(string Symbol, string Name, string Exchange, Asset
 /// <summary>Sembol adlarını kaynağa göre ayırır ve yerel öneri listesini tutar.</summary>
 public static class AssetCatalog
 {
-    /// <summary>Desteklenen hakimiyet sembolleri ve CoinGecko'daki anahtarları.</summary>
+    /// <summary>
+    /// Desteklenen kripto piyasa göstergeleri (hakimiyet yüzdeleri ve toplam piyasa değerleri).
+    /// Key: CoinGecko'daki anahtar (yedek kaynak; boşsa CoinGecko'da yok). Veri TradingView'in CRYPTOCAP sembollerinden gelir.
+    /// </summary>
     public static readonly (string Symbol, string Key, string Name)[] DominanceList =
     {
         ("BTC.D", "btc", "Bitcoin piyasa hakimiyeti (%)"),
@@ -33,6 +36,10 @@ public static class AssetCatalog
         ("BNB.D", "bnb", "BNB piyasa hakimiyeti (%)"),
         ("SOL.D", "sol", "Solana piyasa hakimiyeti (%)"),
         ("XRP.D", "xrp", "XRP piyasa hakimiyeti (%)"),
+        ("OTHERS.D", "", "İlk 10 dışındaki coinlerin hakimiyeti (%)"),
+        ("TOTAL", "", "Toplam kripto piyasa değeri (USD)"),
+        ("TOTAL2", "", "BTC hariç toplam piyasa değeri (USD)"),
+        ("TOTAL3", "", "BTC ve ETH hariç toplam piyasa değeri (USD)"),
     };
 
     private static readonly Regex BinanceLike = new(
@@ -79,7 +86,8 @@ public static class AssetCatalog
         _binance = list.Select(x => x.Symbol).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    public static bool IsDominance(string symbol) => DominanceKey(symbol) != null;
+    public static bool IsDominance(string symbol) =>
+        DominanceList.Any(d => string.Equals(d.Symbol, symbol.Trim(), StringComparison.OrdinalIgnoreCase));
 
     public static string? DominanceKey(string symbol)
     {
@@ -103,7 +111,7 @@ public static class AssetCatalog
     {
         AssetSource.Binance => "Binance",
         AssetSource.Yahoo => "Yahoo Finance",
-        _ => "CoinGecko"
+        _ => "TradingView"
     };
 
     /// <summary>Türkçe harfleri ASCII karşılığına çevirir (arama için: "türk hava" → "turk hava").</summary>
@@ -132,7 +140,7 @@ public static class AssetCatalog
         foreach (var d in DominanceList)
             if (domWords || d.Symbol.StartsWith(q, StringComparison.Ordinal) ||
                 q.Length >= 4 && d.Symbol.Replace(".", "").StartsWith(q, StringComparison.Ordinal))
-                dominance.Add(new AssetSuggestion(d.Symbol, d.Name, "CoinGecko", AssetSource.Dominance));
+                dominance.Add(new AssetSuggestion(d.Symbol, d.Name, "TradingView", AssetSource.Dominance));
 
         int Rank((string Symbol, string Base, string Quote) x)
         {
@@ -423,7 +431,7 @@ public class DominanceService
         var pct = data.GetProperty("market_cap_percentage");
         var d = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
         foreach (var (sym, key, _) in AssetCatalog.DominanceList)
-            if (pct.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number) d[sym] = Math.Round(v.GetDecimal(), 4);
+            if (key.Length > 0 && pct.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number) d[sym] = Math.Round(v.GetDecimal(), 4);
         var updated = data.TryGetProperty("updated_at", out var u) && u.ValueKind == JsonValueKind.Number
             ? DateTimeOffset.FromUnixTimeSeconds(u.GetInt64()).UtcDateTime
             : DateTime.UtcNow;
@@ -539,9 +547,24 @@ public class AssetDataService : ILiveCandleSource
         return AssetCatalog.Classify(symbol) switch
         {
             AssetSource.Yahoo => _yahoo.GetCandlesAsync(symbol, interval, startUtc, endUtc, ct),
-            AssetSource.Dominance => _dominance.Value.GetCandlesAsync(symbol, span, startUtc, ct),
+            AssetSource.Dominance => GetDominanceCandlesAsync(symbol, interval, span, startUtc, ct),
             _ => _binance.GetCandlesAsync(symbol, interval, startUtc, endUtc, ct)
         };
+    }
+
+    private readonly TradingViewService _tv = new();
+
+    /// <summary>Hakimiyet / toplam piyasa değeri: TradingView; ulaşılamazsa CoinGecko'dan biriktirilen yerel geçmiş.</summary>
+    private async Task<List<Candle>> GetDominanceCandlesAsync(string symbol, string interval, TimeSpan span, DateTime startUtc, CancellationToken ct)
+    {
+        try
+        {
+            var list = await _tv.GetCandlesAsync(symbol, interval, startUtc, ct);
+            if (list.Count > 0) return list;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { /* yedek kaynağa geç */ }
+        if (AssetCatalog.DominanceKey(symbol) is not { Length: > 0 }) return new();
+        return await _dominance.Value.GetCandlesAsync(symbol, span, startUtc, ct);
     }
 
     public Task<List<Candle>> GetSinceAsync(string symbol, string interval, TimeSpan span, DateTime fromOpenUtc, CancellationToken ct) =>

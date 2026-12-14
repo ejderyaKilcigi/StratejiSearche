@@ -1,4 +1,4 @@
-using StratejiSearche.Core;
+﻿using StratejiSearche.Core;
 
 namespace StratejiSearche;
 
@@ -176,7 +176,7 @@ public partial class MarketWatchForm
             text, TextFormatFlags.Left | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(e.Graphics, a.Name, _suggest.Font, new Rectangle(r.X + pad + Scale(4), r.Y + r.Height / 2, r.Width - pad * 2, r.Height / 2),
             Theme.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
-        string where = a.Source == AssetSource.Binance ? "Binance · Kripto" : a.Source == AssetSource.Dominance ? "Hakimiyet · CoinGecko" : a.Exchange;
+        string where = a.Source == AssetSource.Binance ? "Binance · Kripto" : a.Source == AssetSource.Dominance ? "TradingView · Kripto piyasası" : a.Exchange;
         TextRenderer.DrawText(e.Graphics, where, _suggest.Font, new Rectangle(r.X + symW, r.Y, r.Width - symW - pad, r.Height / 2 + Scale(4)),
             Theme.Muted, TextFormatFlags.Right | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis);
     }
@@ -218,7 +218,7 @@ public partial class MarketWatchForm
         switch (AssetCatalog.Classify(symbol))
         {
             case AssetSource.Dominance:
-                return "CoinGecko · Piyasa hakimiyeti";
+                return "TradingView · CRYPTOCAP";
             case AssetSource.Yahoo:
                 var meta = YahooFinanceService.CachedMeta(symbol);
                 string ex = meta?.Exchange is { Length: > 0 } e ? e : symbol.EndsWith(".IS", StringComparison.OrdinalIgnoreCase) ? "Istanbul" : "Borsa";
@@ -232,7 +232,7 @@ public partial class MarketWatchForm
     /// <summary>Kaynağın sınırlaması: durum satırında gösterilir.</summary>
     private static string StatusNoteFor(string symbol) => AssetCatalog.Classify(symbol) switch
     {
-        AssetSource.Dominance => "Hakimiyet geçmişi uygulama açıkken yerel olarak birikir",
+        AssetSource.Dominance => "TradingView verisi (resmi olmayan bağlantı)",
         AssetSource.Yahoo when symbol.EndsWith(".IS", StringComparison.OrdinalIgnoreCase) => "BIST verisi ~15 dk gecikmeli",
         AssetSource.Yahoo => "Hisse verisi gecikmeli olabilir",
         _ => ""
