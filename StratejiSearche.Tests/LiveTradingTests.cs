@@ -120,6 +120,46 @@ public class LiveTradingTests
         Assert.Throws<ArgumentException>(() => new BinanceTestnetClient("k", "s", LiveHosts.BinanceFutures));
     }
 
+    private sealed class RedirectHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var r = new HttpResponseMessage(HttpStatusCode.Found);
+            r.Headers.Location = new Uri("https://evil.example.com/steal");
+            return Task.FromResult(r);
+        }
+    }
+
+    [Fact]
+    public async Task Redirects_are_refused_so_keys_never_reach_another_host()
+    {
+        var inner = new HttpClientHandler();
+        using var http = new HttpClient(new HostAllowListHandler(inner, new[] { LiveHosts.Okx }, "Güvenlik"));
+        Assert.False(inner.AllowAutoRedirect);
+
+        using var c = new OkxClient("KEY", "SECRET", "PASS", LiveMarket.Futures, demo: true, handler: new RedirectHandler());
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => c.GetSymbolRulesAsync("BTCUSDT", default));
+        Assert.Contains("yönlendir", e.Message);
+    }
+
+    [Fact]
+    public async Task Daily_limit_is_shared_across_sessions_and_closes_do_not_count()
+    {
+        var now = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        var counter = new InMemoryLiveOrderCounter();
+        var fake = new FakeLive();
+        var first = new GuardedLiveApi(fake, new LiveLimits(10_000, 3, 2), () => now, counter);
+        await first.PlaceMarketOrderAsync("BTCUSDT", true, 0.01m, false, "1", default);
+        await first.PlaceMarketOrderAsync("BTCUSDT", false, 0.01m, true, "2", default);   // kapatma sayılmaz
+        Assert.Equal(1, first.OrdersToday);
+
+        // oturum yeniden başlatıldı: yeni istemci aynı sayacı kullanır, sınır sıfırlanmaz
+        var second = new GuardedLiveApi(fake, new LiveLimits(10_000, 3, 2), () => now, counter);
+        await second.PlaceMarketOrderAsync("BTCUSDT", true, 0.01m, false, "3", default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second.PlaceMarketOrderAsync("BTCUSDT", true, 0.01m, false, "4", default));
+        Assert.Equal(3, fake.Orders);
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public readonly List<(HttpRequestMessage Req, string Body)> Requests = new();

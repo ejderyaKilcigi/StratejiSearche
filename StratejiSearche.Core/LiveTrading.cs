@@ -78,6 +78,36 @@ public static class LiveKillSwitch
 }
 
 /// <summary>
+/// Günlük emir sayacı. Uygulama bunu dosyada tutar: oturumu ya da programı yeniden başlatmak günlük sınırı sıfırlamaz.
+/// </summary>
+public interface ILiveOrderCounter
+{
+    /// <summary>Verilen (UTC) günde sayılan emir adedi.</summary>
+    int Count(DateTime dayUtc);
+    /// <summary>Sayacı bir artırır.</summary>
+    void Increment(DateTime dayUtc);
+}
+
+/// <summary>Bellekte tutulan sayaç (testler ve tek oturum için).</summary>
+public sealed class InMemoryLiveOrderCounter : ILiveOrderCounter
+{
+    private readonly object _lock = new();
+    private DateTime _day;
+    private int _count;
+
+    public int Count(DateTime dayUtc) { lock (_lock) return _day == dayUtc.Date ? _count : 0; }
+
+    public void Increment(DateTime dayUtc)
+    {
+        lock (_lock)
+        {
+            if (_day != dayUtc.Date) { _day = dayUtc.Date; _count = 0; }
+            _count++;
+        }
+    }
+}
+
+/// <summary>
 /// Gerçek hesap API'sinin önüne konan güvenlik katmanı: kaldıraç sınırı, pozisyon değeri sınırı, günlük emir sınırı
 /// ve acil durdurma anahtarı. Sınırı aşan emir borsaya hiç gönderilmez.
 /// </summary>
@@ -86,24 +116,25 @@ public sealed class GuardedLiveApi : ILiveExchangeApi, IDisposable
     private readonly ILiveExchangeApi _inner;
     private readonly LiveLimits _limits;
     private readonly Func<DateTime> _now;
-    private readonly object _lock = new();
-    private DateTime _day;
-    private int _ordersToday;
+    private readonly ILiveOrderCounter _counter;
+    private static readonly object CounterLock = new();
 
-    public GuardedLiveApi(ILiveExchangeApi inner, LiveLimits limits, Func<DateTime>? now = null)
+    public GuardedLiveApi(ILiveExchangeApi inner, LiveLimits limits, Func<DateTime>? now = null, ILiveOrderCounter? counter = null)
     {
         if (limits.MaxPositionUsdt <= 0) throw new ArgumentOutOfRangeException(nameof(limits), "En büyük pozisyon değeri sıfırdan büyük olmalı.");
         if (limits.MaxLeverage < 1) throw new ArgumentOutOfRangeException(nameof(limits), "En büyük kaldıraç en az 1 olmalı.");
+        if (limits.MaxOrdersPerDay < 1) throw new ArgumentOutOfRangeException(nameof(limits), "Günlük emir sınırı en az 1 olmalı.");
         _inner = inner;
         _limits = limits;
         _now = now ?? (() => DateTime.UtcNow);
+        _counter = counter ?? new InMemoryLiveOrderCounter();
     }
 
     public ILiveExchangeApi Inner => _inner;
     public LiveLimits Limits => _limits;
     public string Name => _inner.Name;
     public bool IsSpot => _inner.IsSpot;
-    public int OrdersToday { get { lock (_lock) return _day == _now().Date ? _ordersToday : 0; } }
+    public int OrdersToday { get { lock (CounterLock) return _counter.Count(_now().Date); } }
 
     public Task EnsureReadyAsync(CancellationToken ct) => _inner.EnsureReadyAsync(ct);
     public Task<List<string>> EmergencyCloseAllAsync(string symbol, CancellationToken ct) => _inner.EmergencyCloseAllAsync(symbol, ct);
@@ -136,14 +167,16 @@ public sealed class GuardedLiveApi : ILiveExchangeApi, IDisposable
                 throw new InvalidOperationException(
                     $"Güvenlik: emirden sonra pozisyon ≈ {after:N2} USDT olur, sınır {_limits.MaxPositionUsdt:N2} USDT. Emir gönderilmedi.");
         }
-        lock (_lock)
+        lock (CounterLock)
         {
             var today = _now().Date;
-            if (_day != today) { _day = today; _ordersToday = 0; }
-            // Kapatma emirleri günlük sınırdan muaf: pozisyon her zaman kapatılabilmeli
-            if (!reduceOnly && _ordersToday >= _limits.MaxOrdersPerDay)
-                throw new InvalidOperationException($"Güvenlik: günlük {_limits.MaxOrdersPerDay} emir sınırına ulaşıldı. Yeni pozisyon açılmaz.");
-            _ordersToday++;
+            // Kapatma emirleri günlük sınırdan muaf ve sayılmaz: pozisyon her zaman kapatılabilmeli
+            if (!reduceOnly)
+            {
+                if (_counter.Count(today) >= _limits.MaxOrdersPerDay)
+                    throw new InvalidOperationException($"Güvenlik: günlük {_limits.MaxOrdersPerDay} emir sınırına ulaşıldı. Yeni pozisyon açılmaz.");
+                _counter.Increment(today);   // emir gönderilmeden önce sayılır: hata olsa da hak düşer (temkinli)
+            }
         }
         return await _inner.PlaceMarketOrderAsync(symbol, buy, quantity, reduceOnly, clientId, ct).ConfigureAwait(false);
     }

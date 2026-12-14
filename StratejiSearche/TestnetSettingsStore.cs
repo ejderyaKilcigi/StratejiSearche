@@ -70,8 +70,7 @@ public static class TestnetSettingsStore
             Host = TestnetHosts.IsAllowed(o.Host) ? o.Host : TestnetHosts.Demo,
             MarginUsdt = o.MarginUsdt
         };
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
+        SettingsFile.WriteAllTextAtomic(FilePath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
     }
 }
 

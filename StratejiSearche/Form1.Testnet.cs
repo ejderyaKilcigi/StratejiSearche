@@ -111,6 +111,7 @@ public partial class Form1
         if (ex == null) return;
         _testnet = null;
         _liveApi = null;
+        _liveOptions = null;
         try
         {
             if (askClose)

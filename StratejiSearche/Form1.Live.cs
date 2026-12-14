@@ -12,6 +12,8 @@ public partial class Form1
     private CheckBox chkLive = null!;
     private Button btnEmergency = null!;
     private GuardedLiveApi? _liveApi;
+    /// <summary>Çalışan canlı oturumun başlatıldığı ayarlar (acil kapat, ayarlar sonradan değişse de bu hesaba gider).</summary>
+    private LiveOptions? _liveOptions;
 
     private void AddLiveControls(FlowLayoutPanel top)
     {
@@ -66,7 +68,7 @@ public partial class Form1
             $"Paper pozisyonu değiştikçe GERÇEK hesaba market emri gönderilecek.\n\n" +
             $"Hesap: {o.Describe()}\nSembol: {symbol}\nKaldıraç: {lev}x\n" +
             $"Pozisyon değeri: ≈ {notional:N2} USDT (teminat {o.MarginUsdt:N2} × {lev}x, üst sınır {o.MaxPositionUsdt:N2})\n" +
-            $"Günlük en fazla {o.MaxOrdersPerDay} açılış emri\n" +
+            $"Günlük en fazla {o.MaxOrdersPerDay} açılış emri (bugün gönderilen: {Math.Min(LiveOrderCounterStore.Instance.Count(DateTime.UtcNow), o.MaxOrdersPerDay)})\n" +
             (spot
                 ? "Spot: yalnızca long. Short sinyali pozisyonu kapatır. Stop/hedef borsaya konmaz; program açıkken sinyalle uygulanır.\n"
                 : sl > 0 || tp > 0
@@ -116,6 +118,7 @@ public partial class Form1
         }
         _testnet = ex;
         _liveApi = api;
+        _liveOptions = o;
         gridTestnet.Rows.Clear();
         AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Warning, $"[{label}] CANLI emir modu açık. Acil durumda 'ACİL KAPAT' düğmesini kullan."));
         _ = RefreshTestnetStatusAsync();
@@ -128,7 +131,9 @@ public partial class Form1
     /// </summary>
     private async Task EmergencyCloseAsync()
     {
-        var o = LiveSettingsStore.Load();
+        // Canlı oturum varsa onun hesabı kapatılır (ayarlar oturum sırasında başka borsaya çevrilmiş olabilir)
+        var saved = LiveSettingsStore.Load();
+        var o = _liveApi != null && _liveOptions != null ? _liveOptions : saved;
         string symbol = _testnet?.Symbol ?? (string)cmbSymbol.SelectedItem!;
         if (!o.IsConfigured)
         {
@@ -151,6 +156,7 @@ public partial class Form1
                 chkLive.Checked = false;
                 await StopTestnetAsync(askClose: false);   // kuyruktaki emirler biter, yeni pozisyon açılmaz
             }
+            o.SpotHeld = LiveSettingsStore.Load().SpotHeld;   // spotta programın tuttuğu güncel miktar (kuyruk bittikten sonra)
             using var api = o.CreateClient(symbol);
             var report = await api.EmergencyCloseAllAsync(symbol, CancellationToken.None);
             foreach (var line in report)

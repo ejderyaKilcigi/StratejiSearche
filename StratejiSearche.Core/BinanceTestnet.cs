@@ -22,25 +22,47 @@ public static class TestnetHosts
         host != null && Allowed.Contains(host.Trim().ToLowerInvariant());
 }
 
-/// <summary>Her isteğin yalnızca izin verilen HTTPS adreslerine gittiğini doğrular (ikinci güvenlik katmanı).</summary>
+/// <summary>
+/// Her isteğin yalnızca izin verilen HTTPS adreslerine gittiğini doğrular (ikinci güvenlik katmanı).
+/// Yönlendirmeler (3xx) izlenmez: aksi halde API anahtarı / OKX parolası gibi başlıklar, denetimden geçmeden
+/// başka bir adrese taşınabilirdi. Yönlendirme yanıtı hata olarak döner.
+/// </summary>
 public class HostAllowListHandler : DelegatingHandler
 {
     private readonly string[] _hosts;
     private readonly string _error;
 
-    public HostAllowListHandler(HttpMessageHandler inner, IEnumerable<string> hosts, string error) : base(inner)
+    public HostAllowListHandler(HttpMessageHandler inner, IEnumerable<string> hosts, string error) : base(DisableRedirects(inner))
     {
         _hosts = hosts.Select(h => h.Trim().ToLowerInvariant()).ToArray();
         _error = error;
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    private static HttpMessageHandler DisableRedirects(HttpMessageHandler inner)
     {
-        var uri = request.RequestUri;
-        if (uri == null || uri.Scheme != Uri.UriSchemeHttps || !_hosts.Contains(uri.Host.ToLowerInvariant()))
-            throw new InvalidOperationException(_error);
-        return base.SendAsync(request, ct);
+        switch (inner)
+        {
+            case HttpClientHandler h: h.AllowAutoRedirect = false; break;
+            case SocketsHttpHandler s: s.AllowAutoRedirect = false; break;
+        }
+        return inner;
     }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (!IsAllowed(request.RequestUri)) throw new InvalidOperationException(_error);
+        var resp = await base.SendAsync(request, ct).ConfigureAwait(false);
+        int code = (int)resp.StatusCode;
+        if (code is >= 300 and < 400)
+        {
+            resp.Dispose();
+            throw new InvalidOperationException(_error + $" (sunucu başka adrese yönlendirdi: HTTP {code}; yönlendirme izlenmedi)");
+        }
+        return resp;
+    }
+
+    private bool IsAllowed(Uri? uri) =>
+        uri != null && uri.Scheme == Uri.UriSchemeHttps && _hosts.Contains(uri.Host.ToLowerInvariant());
 }
 
 /// <summary>Her isteğin yalnızca test ortamına gittiğini doğrular (ikinci güvenlik katmanı).</summary>

@@ -57,7 +57,7 @@ public class LiveOptions
             (LiveExchange.Binance, LiveMarket.Spot) => new BinanceSpotClient(BinanceKey, BinanceSecret, h, e),
             _ => new OkxClient(OkxKey, OkxSecret, OkxPassphrase, Market, OkxDemo, h, e)
         };
-        return new GuardedLiveApi(api, Limits);
+        return new GuardedLiveApi(api, Limits, counter: LiveOrderCounterStore.Instance);
     }
 }
 
@@ -139,8 +139,7 @@ public static class LiveSettingsStore
         };
         lock (FileLock)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
+            SettingsFile.WriteAllTextAtomic(FilePath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
         }
     }
 
@@ -151,6 +150,59 @@ public static class LiveSettingsStore
         if (held > 0) o.SpotHeld[key] = new[] { held, entry };
         else o.SpotHeld.Remove(key);
         Save(o);
+    }
+}
+
+/// <summary>
+/// Canlı hesabın günlük açılış emri sayacı, %AppData%\StratejiSearche\live-orders.json dosyasında.
+/// Oturumu durdurup başlatmak ya da programı yeniden açmak günlük sınırı sıfırlamaz. Dosya okunamazsa
+/// (bozuk) sayaç temkinli davranır: o gün için sınır dolmuş sayılır.
+/// </summary>
+public sealed class LiveOrderCounterStore : ILiveOrderCounter
+{
+    public static readonly LiveOrderCounterStore Instance = new();
+    private readonly object _lock = new();
+
+    public static string FilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StratejiSearche", "live-orders.json");
+
+    private sealed class Stored
+    {
+        public DateTime DayUtc { get; set; }
+        public int Count { get; set; }
+    }
+
+    private static Stored? Read()
+    {
+        if (!File.Exists(FilePath)) return new Stored();
+        try { return JsonSerializer.Deserialize<Stored>(File.ReadAllText(FilePath)) ?? new Stored(); }
+        catch { return null; }   // bozuk dosya
+    }
+
+    public int Count(DateTime dayUtc)
+    {
+        lock (_lock)
+        {
+            var s = Read();
+            if (s == null)
+            {
+                // bozuk dosya: bugün için sınır dolmuş sayılır, ertesi gün sayaç kendiliğinden sıfırlanır
+                s = new Stored { DayUtc = dayUtc.Date, Count = 1_000_000 };
+                try { SettingsFile.WriteAllTextAtomic(FilePath, JsonSerializer.Serialize(s)); } catch { }
+            }
+            return s.DayUtc.Date == dayUtc.Date ? s.Count : 0;
+        }
+    }
+
+    public void Increment(DateTime dayUtc)
+    {
+        lock (_lock)
+        {
+            var s = Read() ?? new Stored();
+            if (s.DayUtc.Date != dayUtc.Date) s = new Stored { DayUtc = dayUtc.Date };
+            s.Count++;
+            SettingsFile.WriteAllTextAtomic(FilePath, JsonSerializer.Serialize(s));
+        }
     }
 }
 

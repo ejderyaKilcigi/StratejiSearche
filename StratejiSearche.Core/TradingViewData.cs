@@ -13,6 +13,8 @@ namespace StratejiSearche.Core;
 public class TradingViewService
 {
     private const string Url = "wss://data.tradingview.com/socket.io/websocket?from=chart%2F&type=chart";
+    /// <summary>Tek WebSocket mesajının en büyük boyutu (bayt).</summary>
+    private const int MaxMessageBytes = 32 * 1024 * 1024;
     private static readonly SemaphoreSlim Gate = new(2, 2);
     private static readonly Dictionary<string, (DateTime At, List<Candle> Candles)> Cache = new();
     private static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -96,19 +98,24 @@ public class TradingViewService
 
         var candles = new List<Candle>();
         var buf = new byte[1 << 16];
-        var sb = new StringBuilder();
+        using var message = new MemoryStream();
         while (ws.State == WebSocketState.Open)
         {
-            sb.Clear();
+            message.SetLength(0);
             WebSocketReceiveResult r;
             do
             {
                 r = await ws.ReceiveAsync(buf, token);
                 if (r.MessageType == WebSocketMessageType.Close) throw new InvalidOperationException("TradingView bağlantıyı kapattı.");
-                sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
+                // Dış kaynaktan gelen tek mesaj sınırsız büyüyüp belleği doldurmasın
+                if (message.Length + r.Count > MaxMessageBytes)
+                    throw new InvalidOperationException("TradingView: beklenmeyen büyüklükte yanıt, bağlantı kesildi.");
+                message.Write(buf, 0, r.Count);
             } while (!r.EndOfMessage);
 
-            foreach (var msg in SplitFrames(sb.ToString()))
+            // Baytlar mesaj tamamlanınca çözülür: parçalara bölünmüş çok baytlı UTF-8 karakterler bozulmaz
+            string text = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
+            foreach (var msg in SplitFrames(text))
             {
                 if (msg.StartsWith("~h~", StringComparison.Ordinal))
                 {

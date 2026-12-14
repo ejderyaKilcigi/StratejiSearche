@@ -23,7 +23,7 @@ public class BinanceDataService
 
         while (start < end)
         {
-            var url = $"/api/v3/klines?symbol={symbol}&interval={interval}" +
+            var url = $"/api/v3/klines?symbol={Uri.EscapeDataString(symbol)}&interval={Uri.EscapeDataString(interval)}" +
                       $"&startTime={start}&endTime={end}&limit=1000";
 
             using var response = await Http.GetAsync(url, ct);

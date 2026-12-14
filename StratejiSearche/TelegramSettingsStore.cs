@@ -62,8 +62,7 @@ public static class TelegramSettingsStore
             EncryptedToken = string.IsNullOrWhiteSpace(o.BotToken) ? "" : Convert.ToBase64String(
                 ProtectedData.Protect(Encoding.UTF8.GetBytes(o.BotToken.Trim()), Entropy, DataProtectionScope.CurrentUser))
         };
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
+        SettingsFile.WriteAllTextAtomic(FilePath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
     }
 }
 

@@ -10,7 +10,7 @@ namespace StratejiSearche;
 ///
 /// Güncelleme kaynağı sırasıyla:
 ///   1) %AppData%\StratejiSearche\update-source.txt dosyasının ilk satırı
-///      (bir klasör yolu, bir https adresi ya da https://github.com/kullanici/depo)
+///      (bir klasör yolu, bir https adresi ya da https://github.com/kullanici/depo; http:// reddedilir)
 ///   2) Varsayılan: GitHub Releases (release.ps1 buraya yayınlar)
 /// </summary>
 internal static class UpdateService
@@ -57,9 +57,12 @@ internal static class UpdateService
     static UpdateManager CreateManager()
     {
         var feed = FeedLocation;
+        // Şifresiz (http://) kaynak kabul edilmez: araya giren biri sahte güncelleme paketi verebilirdi
+        if (feed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Güncelleme kaynağı şifresiz (http://). Yalnızca https:// adresi ya da yerel klasör kullanılabilir.");
         IUpdateSource source = feed.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)
             ? new GithubSource(feed, accessToken: null, prerelease: false)
-            : feed.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            : feed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 ? new SimpleWebSource(feed)
                 : new SimpleFileSource(new DirectoryInfo(feed));
         return new UpdateManager(source);
