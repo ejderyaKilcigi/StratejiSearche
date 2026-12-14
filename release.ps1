@@ -81,7 +81,7 @@ if (-not $Local) {
 }
 $packArgs = @('pack', '--packId', 'StratejiSearche', '--packVersion', $Version,
     '--packDir', $publishDir, '--runtime', 'win-x64', '--mainExe', 'StratejiSearche.exe',
-    '--packTitle', 'StratejiSearche', '--packAuthors', 'StratejiSearche', '--outputDir', $OutDir)
+    '--icon', (Join-Path $root 'StratejiSearche\app.ico'), '--packTitle', 'StratejiSearche', '--packAuthors', 'StratejiSearche', '--outputDir', $OutDir)
 if ($Notes) {
     $notesFile = Join-Path $env:TEMP "StratejiSearche-notes-$Version.md"
     Set-Content $notesFile $Notes -Encoding UTF8
