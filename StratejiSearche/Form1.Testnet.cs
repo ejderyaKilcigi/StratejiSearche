@@ -27,6 +27,7 @@ public partial class Form1
         };
         top.Controls.Add(chkTestnet);
         top.Controls.Add(btnSettings);
+        AddLiveControls(top);
     }
 
     private Control BuildTestnetPanel()
@@ -50,7 +51,8 @@ public partial class Form1
     private async Task<bool> StartTestnetAsync(string symbol, BacktestSettings settings)
     {
         await StopTestnetAsync(askClose: false);
-        if (!chkTestnet.Checked) { lblTestnet.Text = "Testnet kapalı (yalnızca sanal işlem)."; return true; }
+        if (chkLive.Checked) return await StartLiveAsync(symbol, settings);
+        if (!chkTestnet.Checked) { lblTestnet.Text = "Borsaya emir kapalı (yalnızca sanal işlem)."; return true; }
 
         var o = TestnetSettingsStore.Load();
         if (!o.IsConfigured)
@@ -108,21 +110,22 @@ public partial class Form1
         var ex = _testnet;
         if (ex == null) return;
         _testnet = null;
+        _liveApi = null;
         try
         {
             if (askClose)
             {
                 var pos = await ex.GetPositionAsync(CancellationToken.None);
                 if (pos.Amount != 0 && MessageBox.Show(this,
-                        $"Testnet hesabında açık pozisyon var: {pos.Amount.ToString(CultureInfo.InvariantCulture)} {ex.Symbol} @ {pos.EntryPrice:0.####}.\nKapatılsın mı?",
-                        "Binance Testnet", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        $"{ex.Label} hesabında açık pozisyon var: {pos.Amount.ToString(CultureInfo.InvariantCulture)} {ex.Symbol} @ {pos.EntryPrice:0.####}.\nKapatılsın mı?",
+                        ex.Label, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     ex.RequestFlat(pos.MarkPrice);
             }
         }
-        catch (Exception err) { AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Warning, "[Testnet] " + err.Message)); }
+        catch (Exception err) { AddPaperLog(new PaperEvent(DateTime.UtcNow, PaperEventKind.Warning, $"[{ex.Label}] " + err.Message)); }
         await ex.DisposeAsync();
         RefreshTestnetGrid(ex);
-        lblTestnet.Text = "Testnet durduruldu.";
+        lblTestnet.Text = $"{ex.Label} durduruldu.";
     }
 
     private void RefreshTestnetGrid() => RefreshTestnetGrid(_testnet);
@@ -160,12 +163,12 @@ public partial class Form1
                 (ex.ActiveStop > 0 ? $" | borsada stop {ex.ActiveStop:0.####}" : "") +
                 (ex.ActiveTakeProfit > 0 ? $" | borsada hedef {ex.ActiveTakeProfit:0.####}" : "") +
                 (ex.Protects && ex.ActiveStop == 0 && ex.ActiveTakeProfit == 0 ? " | koruma emri yok!" : "");
-            lblTestnet.Text = $"TESTNET | bakiye {bal.WalletBalance:N2} USDT (kullanılabilir {bal.AvailableBalance:N2}) | {ex.Symbol}: {p}{prot}";
+            lblTestnet.Text = $"{ex.Label.ToUpperInvariant()} | bakiye {bal.WalletBalance:N2} USDT (kullanılabilir {bal.AvailableBalance:N2}) | {ex.Symbol}: {p}{prot}";
             lblTestnet.ForeColor = pos.UnrealizedPnl >= 0 ? Theme.Positive : Theme.Negative;
         }
         catch (Exception err)
         {
-            lblTestnet.Text = "Testnet durumu alınamadı: " + err.Message;
+            lblTestnet.Text = $"{ex.Label} durumu alınamadı: " + err.Message;
             lblTestnet.ForeColor = Theme.Negative;
         }
         finally { _testnetRefreshing = false; }

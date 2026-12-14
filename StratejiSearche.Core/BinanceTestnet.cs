@@ -22,18 +22,32 @@ public static class TestnetHosts
         host != null && Allowed.Contains(host.Trim().ToLowerInvariant());
 }
 
-/// <summary>Her isteğin yalnızca test ortamına gittiğini doğrular (ikinci güvenlik katmanı).</summary>
-public sealed class TestnetOnlyHandler : DelegatingHandler
+/// <summary>Her isteğin yalnızca izin verilen HTTPS adreslerine gittiğini doğrular (ikinci güvenlik katmanı).</summary>
+public class HostAllowListHandler : DelegatingHandler
 {
-    public TestnetOnlyHandler(HttpMessageHandler inner) : base(inner) { }
+    private readonly string[] _hosts;
+    private readonly string _error;
+
+    public HostAllowListHandler(HttpMessageHandler inner, IEnumerable<string> hosts, string error) : base(inner)
+    {
+        _hosts = hosts.Select(h => h.Trim().ToLowerInvariant()).ToArray();
+        _error = error;
+    }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var uri = request.RequestUri;
-        if (uri == null || uri.Scheme != Uri.UriSchemeHttps || !TestnetHosts.IsAllowed(uri.Host))
-            throw new InvalidOperationException("Güvenlik: yalnızca Binance test ortamına istek gönderilebilir.");
+        if (uri == null || uri.Scheme != Uri.UriSchemeHttps || !_hosts.Contains(uri.Host.ToLowerInvariant()))
+            throw new InvalidOperationException(_error);
         return base.SendAsync(request, ct);
     }
+}
+
+/// <summary>Her isteğin yalnızca test ortamına gittiğini doğrular (ikinci güvenlik katmanı).</summary>
+public sealed class TestnetOnlyHandler : HostAllowListHandler
+{
+    public TestnetOnlyHandler(HttpMessageHandler inner)
+        : base(inner, TestnetHosts.Allowed, "Güvenlik: yalnızca Binance test ortamına istek gönderilebilir.") { }
 }
 
 public record TestnetSymbolRules(string Symbol, decimal StepSize, decimal MinQty, decimal MaxQty, decimal MinNotional, decimal TickSize = 0);
@@ -64,60 +78,43 @@ public class BinanceApiException : Exception
 }
 
 /// <summary>
-/// Binance vadeli test ortamı REST istemcisi (HMAC-SHA256 imzalı). Anahtar ve gizli anahtar hiçbir hata mesajına
-/// ya da günlüğe yazılmaz.
+/// Binance REST çağrıları (HMAC-SHA256 imzalı, sunucu saatine eşitlenmiş). Anahtar ve gizli anahtar hiçbir hata
+/// mesajına ya da günlüğe yazılmaz. İstekler yalnızca verilen adrese gidebilir.
 /// </summary>
-public sealed class BinanceTestnetClient : ITestnetApi, IDisposable
+public sealed class BinanceRest : IDisposable
 {
     private readonly HttpClient _http;
     private readonly byte[] _secret;
+    private readonly string _timePath;
+    private readonly string _label;
     private long _timeOffsetMs;
     private bool _timeSynced;
 
     public string Host { get; }
 
-    public BinanceTestnetClient(string apiKey, string apiSecret, string host = TestnetHosts.Demo, HttpMessageHandler? handler = null)
+    public BinanceRest(string apiKey, string apiSecret, string host, string timePath, string label, HttpMessageHandler inner)
     {
-        if (!TestnetHosts.IsAllowed(host))
-            throw new ArgumentException("Yalnızca Binance test ortamı adresleri kullanılabilir.", nameof(host));
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(apiSecret))
-            throw new ArgumentException("Testnet API anahtarı ve gizli anahtarı gerekli.");
-
+            throw new ArgumentException("API anahtarı ve gizli anahtar gerekli.");
         Host = host.Trim().ToLowerInvariant();
+        _timePath = timePath;
+        _label = label;
         _secret = Encoding.UTF8.GetBytes(apiSecret.Trim());
-        _http = new HttpClient(new TestnetOnlyHandler(handler ?? new HttpClientHandler()))
-        {
-            BaseAddress = new Uri("https://" + Host),
-            Timeout = TimeSpan.FromSeconds(20)
-        };
+        _http = new HttpClient(inner) { BaseAddress = new Uri("https://" + Host), Timeout = TimeSpan.FromSeconds(20) };
         _http.DefaultRequestHeaders.Add("X-MBX-APIKEY", apiKey.Trim());
     }
 
     public void Dispose() => _http.Dispose();
 
-    /// <summary>İmza: gizli anahtarla, sorgu metninin HMAC-SHA256 değeri (küçük harf hex).</summary>
-    public static string Sign(string query, byte[] secret)
-    {
-        using var h = new HMACSHA256(secret);
-        return Convert.ToHexString(h.ComputeHash(Encoding.UTF8.GetBytes(query))).ToLowerInvariant();
-    }
-
-    private static string Inv(decimal d) => d.ToString(CultureInfo.InvariantCulture);
-    private static decimal Dec(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v)
-            ? v.ValueKind == JsonValueKind.String ? decimal.Parse(v.GetString()!, NumberStyles.Float, CultureInfo.InvariantCulture)
-            : v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : 0m
-            : 0m;
-
     private async Task SyncTimeAsync(CancellationToken ct)
     {
-        using var doc = await SendAsync(HttpMethod.Get, "/fapi/v1/time", null, signed: false, ct).ConfigureAwait(false);
+        using var doc = await SendAsync(HttpMethod.Get, _timePath, null, signed: false, ct).ConfigureAwait(false);
         long server = doc.RootElement.GetProperty("serverTime").GetInt64();
         _timeOffsetMs = server - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         _timeSynced = true;
     }
 
-    private async Task<JsonDocument> SendAsync(HttpMethod method, string path, List<KeyValuePair<string, string>>? args, bool signed, CancellationToken ct)
+    public async Task<JsonDocument> SendAsync(HttpMethod method, string path, List<KeyValuePair<string, string>>? args, bool signed, CancellationToken ct)
     {
         args ??= new();
         if (signed)
@@ -127,7 +124,7 @@ public sealed class BinanceTestnetClient : ITestnetApi, IDisposable
             args.Add(new("timestamp", (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + _timeOffsetMs).ToString(CultureInfo.InvariantCulture)));
         }
         string query = string.Join("&", args.Select(a => $"{Uri.EscapeDataString(a.Key)}={Uri.EscapeDataString(a.Value)}"));
-        if (signed) query += (query.Length > 0 ? "&" : "") + "signature=" + Sign(query, _secret);
+        if (signed) query += (query.Length > 0 ? "&" : "") + "signature=" + BinanceFuturesClient.Sign(query, _secret);
 
         using var req = new HttpRequestMessage(method, path + (query.Length > 0 ? "?" + query : ""));
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
@@ -144,9 +141,94 @@ public sealed class BinanceTestnetClient : ITestnetApi, IDisposable
             }
             catch (JsonException) { }
             if (code == -1021) _timeSynced = false;   // saat farkı: bir sonraki istekte yeniden eşitlenir
-            throw new BinanceApiException(code, $"Binance testnet hatası {code}: {msg}");
+            throw new BinanceApiException(code, $"{_label} hatası {code}: {msg}");
         }
         return JsonDocument.Parse(body);
+    }
+}
+
+/// <summary>
+/// Binance USDⓈ-M vadeli REST istemcisi. Test ortamı için <see cref="BinanceTestnetClient"/>,
+/// gerçek hesap için <see cref="Live"/> kullanılır; her biri yalnızca kendi adresine bağlanabilir.
+/// </summary>
+public class BinanceFuturesClient : ILiveExchangeApi, IDisposable
+{
+    private readonly BinanceRest _rest;
+
+    public string Host => _rest.Host;
+    public virtual string Name => "Binance Vadeli";
+    public bool IsSpot => false;
+
+    protected BinanceFuturesClient(string apiKey, string apiSecret, string host, IEnumerable<string> allowedHosts, string label,
+        string error, HttpMessageHandler? handler)
+    {
+        if (!allowedHosts.Contains(host.Trim().ToLowerInvariant()))
+            throw new ArgumentException(error, nameof(host));
+        _rest = new BinanceRest(apiKey, apiSecret, host, "/fapi/v1/time", label,
+            new HostAllowListHandler(handler ?? new HttpClientHandler(), allowedHosts, "Güvenlik: " + error));
+    }
+
+    /// <summary>GERÇEK hesap (fapi.binance.com). Yalnızca bu adrese istek gider.</summary>
+    public static BinanceFuturesClient Live(string apiKey, string apiSecret, HttpMessageHandler? handler = null) =>
+        new LiveBinanceFutures(apiKey, apiSecret, handler);
+
+    private sealed class LiveBinanceFutures : BinanceFuturesClient
+    {
+        public LiveBinanceFutures(string k, string s, HttpMessageHandler? h)
+            : base(k, s, LiveHosts.BinanceFutures, new[] { LiveHosts.BinanceFutures }, "Binance", "yalnızca Binance vadeli adresine istek gönderilebilir.", h) { }
+    }
+
+    public void Dispose() => _rest.Dispose();
+
+    /// <summary>İmza: gizli anahtarla, sorgu metninin HMAC-SHA256 değeri (küçük harf hex).</summary>
+    public static string Sign(string query, byte[] secret)
+    {
+        using var h = new HMACSHA256(secret);
+        return Convert.ToHexString(h.ComputeHash(Encoding.UTF8.GetBytes(query))).ToLowerInvariant();
+    }
+
+    private static string Inv(decimal d) => d.ToString(CultureInfo.InvariantCulture);
+    internal static decimal Dec(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v)
+            ? v.ValueKind == JsonValueKind.String ? (decimal.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0m)
+            : v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : 0m
+            : 0m;
+
+    private Task<JsonDocument> SendAsync(HttpMethod method, string path, List<KeyValuePair<string, string>>? args, bool signed, CancellationToken ct) =>
+        _rest.SendAsync(method, path, args, signed, ct);
+
+    /// <summary>Tek yönlü pozisyon modu gerekir (hedge modunda "BOTH" pozisyonu olmaz).</summary>
+    public async Task EnsureReadyAsync(CancellationToken ct)
+    {
+        using var doc = await SendAsync(HttpMethod.Get, "/fapi/v1/positionSide/dual", null, true, ct).ConfigureAwait(false);
+        if (doc.RootElement.TryGetProperty("dualSidePosition", out var d) && d.ValueKind == JsonValueKind.True)
+            throw new InvalidOperationException("Hesap 'Hedge' pozisyon modunda. Binance vadeli ayarlarından 'Tek yönlü' (One-way) moda geç.");
+    }
+
+    /// <summary>Hesaptaki BÜTÜN vadeli pozisyonları market emriyle kapatır, bekleyen emirleri iptal eder.</summary>
+    public async Task<List<string>> EmergencyCloseAllAsync(string symbol, CancellationToken ct)
+    {
+        var report = new List<string>();
+        using var doc = await SendAsync(HttpMethod.Get, "/fapi/v2/positionRisk", null, true, ct).ConfigureAwait(false);
+        var open = doc.RootElement.EnumerateArray()
+            .Select(p => (Symbol: p.GetProperty("symbol").GetString() ?? "", Amt: Dec(p, "positionAmt")))
+            .Where(p => p.Amt != 0).ToList();
+        foreach (var (sym, amt) in open)
+        {
+            try
+            {
+                try { await CancelAllAlgoOrdersAsync(sym, ct).ConfigureAwait(false); } catch (BinanceApiException) { }
+                try { using var _ = await SendAsync(HttpMethod.Delete, "/fapi/v1/allOpenOrders", new() { new("symbol", sym) }, true, ct).ConfigureAwait(false); } catch (BinanceApiException) { }
+                var r = await PlaceMarketOrderAsync(sym, buy: amt < 0, Math.Abs(amt), reduceOnly: true, $"ssx{DateTime.UtcNow:yyMMddHHmmss}{report.Count}", ct).ConfigureAwait(false);
+                report.Add($"{sym}: {Inv(amt)} kapatıldı (emir #{r.OrderId}, {r.Status})");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report.Add($"{sym}: KAPATILAMADI: {ex.Message}");
+            }
+        }
+        if (open.Count == 0) report.Add("Açık vadeli pozisyon yok.");
+        return report;
     }
 
     public async Task<TestnetSymbolRules> GetSymbolRulesAsync(string symbol, CancellationToken ct)
@@ -169,7 +251,7 @@ public sealed class BinanceTestnetClient : ITestnetApi, IDisposable
             }
             return new TestnetSymbolRules(symbol, step, minQty, maxQty, minNotional, tick);
         }
-        throw new InvalidOperationException($"{symbol} test ortamında bulunamadı.");
+        throw new InvalidOperationException($"{symbol} borsada bulunamadı.");
     }
 
     public async Task SetLeverageAsync(string symbol, int leverage, CancellationToken ct)
@@ -251,6 +333,16 @@ public sealed class BinanceTestnetClient : ITestnetApi, IDisposable
     }
 }
 
+/// <summary>Binance vadeli TEST ortamı istemcisi. Adresler koda sabitlenmiştir; gerçek (mainnet) adrese istek gönderilemez.</summary>
+public sealed class BinanceTestnetClient : BinanceFuturesClient
+{
+    public override string Name => "Binance Testnet";
+
+    public BinanceTestnetClient(string apiKey, string apiSecret, string host = TestnetHosts.Demo, HttpMessageHandler? handler = null)
+        : base(apiKey, apiSecret, host, TestnetHosts.Allowed, "Binance testnet",
+            "yalnızca Binance test ortamı adresleri kullanılabilir.", handler) { }
+}
+
 /// <summary>Koşullu emirler (2025-12-09'dan beri Binance'te Algo Service üzerinden: /fapi/v1/algoOrder).</summary>
 public static class TestnetAlgoParsing
 {
@@ -318,9 +410,19 @@ public sealed class TestnetExecutor : IAsyncDisposable
     /// <summary>Emir gerçekleşince.</summary>
     public event Action<TestnetFill>? Filled;
 
+    /// <summary>Günlük mesajlarının öneki ("Testnet", "CANLI Binance Vadeli" ...).</summary>
+    public string Label { get; }
+    /// <summary>Yalnızca long (spot): short kararı düz pozisyon olarak uygulanır.</summary>
+    public bool LongOnly { get; }
+    /// <summary>Pozisyon değerinin üst sınırı (USDT). 0 = sınırsız.</summary>
+    public decimal MaxNotionalUsdt { get; }
+
     public TestnetExecutor(ITestnetApi api, string symbol, decimal marginUsdt, int leverage,
-        decimal stopLossPct = 0, decimal takeProfitPct = 0)
+        decimal stopLossPct = 0, decimal takeProfitPct = 0, string label = "Testnet", bool longOnly = false, decimal maxNotionalUsdt = 0)
     {
+        Label = label;
+        LongOnly = longOnly;
+        MaxNotionalUsdt = Math.Max(0, maxNotionalUsdt);
         if (marginUsdt <= 0) throw new ArgumentOutOfRangeException(nameof(marginUsdt));
         _api = api;
         Symbol = symbol;
@@ -333,7 +435,7 @@ public sealed class TestnetExecutor : IAsyncDisposable
     public IReadOnlyList<TestnetFill> Fills { get { lock (_lock) return _fills.ToList(); } }
     public bool Protects => StopLossPct > 0 || TakeProfitPct > 0;
 
-    private void Raise(PaperEventKind kind, string msg) => EventRaised?.Invoke(new PaperEvent(DateTime.UtcNow, kind, "[Testnet] " + msg));
+    private void Raise(PaperEventKind kind, string msg) => EventRaised?.Invoke(new PaperEvent(DateTime.UtcNow, kind, $"[{Label}] " + msg));
     private static string Px(decimal p) => p.ToString("0.########", CultureInfo.InvariantCulture);
 
     /// <summary>Sembol kurallarını alır, kaldıracı ayarlar, hesaptaki pozisyon ve emirleri eşleştirir, kuyruğu başlatır.</summary>
@@ -386,6 +488,7 @@ public sealed class TestnetExecutor : IAsyncDisposable
     public void OnTarget(int direction, decimal paperPrice, decimal lastPrice)
     {
         direction = Math.Sign(direction);
+        if (LongOnly && direction < 0) direction = 0;
         lock (_lock)
         {
             if (direction == _requested) return;
@@ -422,7 +525,9 @@ public sealed class TestnetExecutor : IAsyncDisposable
     public decimal QuantityFor(decimal price)
     {
         if (Rules == null || price <= 0) return 0;
-        decimal q = RoundDown(MarginUsdt * Leverage / price, Rules.StepSize);
+        decimal notional = MarginUsdt * Leverage;
+        if (MaxNotionalUsdt > 0) notional = Math.Min(notional, MaxNotionalUsdt);
+        decimal q = RoundDown(notional / price, Rules.StepSize);
         if (q > Rules.MaxQty) q = RoundDown(Rules.MaxQty, Rules.StepSize);
         if (q < Rules.MinQty || q * price < Rules.MinNotional) return 0;
         return q;
@@ -509,7 +614,8 @@ public sealed class TestnetExecutor : IAsyncDisposable
             decimal qty = QuantityFor(price);
             if (qty <= 0)
             {
-                Raise(PaperEventKind.Warning, $"Emir açılmadı: {MarginUsdt:N2} USDT teminat × {Leverage}x, borsanın en küçük miktar/tutar kuralının altında kalıyor.");
+                Raise(PaperEventKind.Warning, $"Emir açılmadı: {MarginUsdt:N2} USDT teminat × {Leverage}x" +
+                    (MaxNotionalUsdt > 0 ? $" (üst sınır {MaxNotionalUsdt:N2} USDT)" : "") + ", borsanın en küçük miktar/tutar kuralının altında kalıyor.");
                 return;
             }
             var r = await _api.PlaceMarketOrderAsync(Symbol, buy: target > 0, qty, reduceOnly: false, NextId("o"), ct).ConfigureAwait(false);

@@ -46,7 +46,7 @@ public partial class Form1
             AutoSize = true,
             ForeColor = Theme.Muted,
             Margin = new Padding(12, 8, 3, 0),
-            Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Testnet kutusu işaretli değilse hiçbir emir gönderilmez."
+            Text = "Sembol, zaman dilimi, strateji, kaldıraç, stop/hedef, funding ve yönler üstteki alanlardan alınır. Testnet ya da Canlı kutusu işaretli değilse hiçbir emir gönderilmez."
         });
 
         lblPaperStatus = new Label
@@ -74,7 +74,7 @@ public partial class Form1
         var tradeTabs = new TabControl { Dock = DockStyle.Fill };
         var pageVirtual = new TabPage("Sanal işlemler");
         pageVirtual.Controls.Add(gridPaperTrades);
-        var pageTestnet = new TabPage("Testnet emirleri");
+        var pageTestnet = new TabPage("Borsa emirleri");
         pageTestnet.Controls.Add(BuildTestnetPanel());
         tradeTabs.TabPages.Add(pageVirtual);
         tradeTabs.TabPages.Add(pageTestnet);
