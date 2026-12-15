@@ -276,6 +276,7 @@ public partial class MarketWatchForm : Form
         Controls.Add(top);
         Controls.Add(new LiveBanner());   // borsaya emir giderken en üstte görünür
         _grid.ContextMenuStrip = BuildWatchlistMenu();
+        SetupWatchlistReorder();
         main.SplitterMoved += (_, _) => { if (IsHandleCreated && Visible) _settings.ListPanelWidth = main.Width - main.SplitterDistance; };
 
         Load += (_, _) =>
@@ -308,7 +309,12 @@ public partial class MarketWatchForm : Form
         var move = new ToolStripMenuItem("Gruba taşı");
         var remove = new ToolStripMenuItem("Listeden çıkar");
         var newGroup = new ToolStripMenuItem("Yeni grup...");
-        menu.Items.AddRange(new ToolStripItem[] { open, lab, alert, new ToolStripSeparator(), move, remove, new ToolStripSeparator(), newGroup });
+        var up = new ToolStripMenuItem("▲ Yukarı taşı") { ShortcutKeyDisplayString = "Ctrl+↑" };
+        var down = new ToolStripMenuItem("▼ Aşağı taşı") { ShortcutKeyDisplayString = "Ctrl+↓" };
+        var orderSep = new ToolStripSeparator();
+        menu.Items.AddRange(new ToolStripItem[] { open, lab, alert, new ToolStripSeparator(), up, down, orderSep, move, remove, new ToolStripSeparator(), newGroup });
+        up.Click += (_, _) => ShiftSelectedWatchItem(-1);
+        down.Click += (_, _) => ShiftSelectedWatchItem(+1);
 
         string? Sym() => _grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0].Tag as string : null;
         open.Click += async (_, _) => { if (Sym() is { } s) await OpenSymbolAsync(s); };
@@ -328,6 +334,9 @@ public partial class MarketWatchForm : Form
             bool isGroup = _grid.SelectedRows.Count > 0 && _grid.SelectedRows[0].Tag is MarketWatchSettings.Group;
             open.Visible = lab.Visible = alert.Visible = move.Visible = sym != null;
             remove.Visible = sym != null || isGroup;
+            up.Visible = down.Visible = orderSep.Visible = sym != null || isGroup;
+            up.Enabled = CanShiftSelected(-1);
+            down.Enabled = CanShiftSelected(+1);
             remove.Text = isGroup ? "Grubu sil" : "Listeden çıkar";
             lab.Enabled = sym != null && AssetCatalog.Classify(sym) == AssetSource.Binance;
             move.DropDownItems.Clear();
@@ -374,6 +383,13 @@ public partial class MarketWatchForm : Form
                 return true;
             case Keys.Control | Keys.T:
                 OpenInLab(_settings.Symbol);
+                return true;
+            // izleme listesinde seçili grubu / sembolü yukarı-aşağı taşı
+            case Keys.Control | Keys.Up when _grid.ContainsFocus:
+                ShiftSelectedWatchItem(-1);
+                return true;
+            case Keys.Control | Keys.Down when _grid.ContainsFocus:
+                ShiftSelectedWatchItem(+1);
                 return true;
         }
         // 1–7: zaman dilimi (yazı kutusunda değilken)
@@ -972,17 +988,22 @@ public partial class MarketWatchForm : Form
     private void RebuildWatchlist()
     {
         _grid.Rows.Clear();
-        foreach (var g in _settings.Groups)
+        _rowMap.Clear();
+        for (int gi = 0; gi < _settings.Groups.Count; gi++)
         {
+            var g = _settings.Groups[gi];
             int hi = _grid.Rows.Add("", "", "", "");   // yazı RowPostPaint'te tüm satıra çizilir
             var hr = _grid.Rows[hi];
             hr.Tag = g;   // grup satırı
             hr.DefaultCellStyle.Font = new Font(Font, FontStyle.Bold);
             hr.DefaultCellStyle.ForeColor = Theme.Muted;
-            foreach (var s in g.Symbols)
+            _rowMap.Add((gi, -1));
+            for (int si = 0; si < g.Symbols.Count; si++)
             {
+                var s = g.Symbols[si];
                 int ri = _grid.Rows.Add(s, "", "", "");
                 _grid.Rows[ri].Tag = s;
+                _rowMap.Add((gi, si));
             }
         }
         RefreshTickerCells();

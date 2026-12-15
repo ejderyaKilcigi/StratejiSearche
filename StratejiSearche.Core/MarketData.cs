@@ -278,25 +278,31 @@ public class MarketWatchSettings
         try
         {
             if (File.Exists(FilePath))
-            {
-                var s = JsonSerializer.Deserialize<MarketWatchSettings>(File.ReadAllText(FilePath), Options) ?? new();
-                if (s.ChartIndicators.Count == 0 && s.Indicators is { Count: > 0 })
-                    s.ChartIndicators = s.Indicators.Select(o => new ChartIndicator { Op = o }).ToList();
-                foreach (var ci in s.ChartIndicators) ci.Fills ??= ChartIndicator.DefaultFills(ci.Op.Kind);
-                s.Indicators = null;
-                return s;
-            }
+                return FromJson(File.ReadAllText(FilePath));
         }
         catch { /* bozuk dosya: varsayılanlar */ }
         return new() { ChartIndicators = Defaults() };
     }
+
+    /// <summary>Kayıt metnini okur (grupların ve sembollerin sırası dosyadaki sırayla korunur).</summary>
+    public static MarketWatchSettings FromJson(string json)
+    {
+        var s = JsonSerializer.Deserialize<MarketWatchSettings>(json, Options) ?? new();
+        if (s.ChartIndicators.Count == 0 && s.Indicators is { Count: > 0 })
+            s.ChartIndicators = s.Indicators.Select(o => new ChartIndicator { Op = o }).ToList();
+        foreach (var ci in s.ChartIndicators) ci.Fills ??= ChartIndicator.DefaultFills(ci.Op.Kind);
+        s.Indicators = null;
+        return s;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, Options);
 
     public void Save()
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+            File.WriteAllText(FilePath, ToJson());
         }
         catch { /* kaydedilemezse sadece bu oturumda geçerli */ }
     }
