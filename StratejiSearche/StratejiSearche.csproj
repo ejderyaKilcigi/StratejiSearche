@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Sürüm: release.ps1 yayın sırasında -p:Version=... ile geçersiz kılar -->
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.0.3</Version>
+    <Version>1.0.4</Version>
     <Product>StratejiSearche</Product>
     <Company>StratejiSearche</Company>
   </PropertyGroup>
