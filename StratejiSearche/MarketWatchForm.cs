@@ -289,16 +289,8 @@ public partial class MarketWatchForm : Form
 
     // ================================================================= laboratuvar geçişi, sağ tık menüsü, kısayollar
 
-    /// <summary>Sembolü Strateji Laboratuvarı'nda açar (yalnızca Binance kripto çiftleri test edilebilir).</summary>
-    private void OpenInLab(string symbol)
-    {
-        if (AssetCatalog.Classify(symbol) != AssetSource.Binance)
-        {
-            ShowError($"{symbol} test edilemez: laboratuvar yalnızca Binance kripto çiftlerini (ör. BTCUSDT) test eder.");
-            return;
-        }
-        Form1.ShowSingle(symbol, _settings.Interval);
-    }
+    /// <summary>Sembolü Strateji Laboratuvarı'nda açar (kripto, hisse, endeks ve hakimiyet sembolleri test edilebilir).</summary>
+    private void OpenInLab(string symbol) => Form1.ShowSingle(symbol, _settings.Interval);
 
     private ContextMenuStrip BuildWatchlistMenu()
     {

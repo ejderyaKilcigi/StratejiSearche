@@ -15,6 +15,7 @@ public partial class Form1 : Form
     };
 
     private readonly CandleRepository _repo = new(new BinanceDataService());
+    private readonly AssetDataService _assets = new();
 
     private ComboBox cmbSymbol = null!, cmbInterval = null!, cmbStrategy = null!;
     private NumericUpDown numDays = null!, numLev = null!, numSl = null!, numTp = null!, numFunding = null!;
@@ -72,7 +73,7 @@ public partial class Form1 : Form
         cmbSymbol.Leave += (_, _) => NormalizeSymbolBox();
         cmbSymbol.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { NormalizeSymbolBox(); e.SuppressKeyPress = true; } };
         var tips = new ToolTip();
-        tips.SetToolTip(cmbSymbol, "Binance çiftini yaz ya da listeden seç (ör. BTCUSDT; yalnızca 'AVAX' yazarsan USDT eklenir).");
+        tips.SetToolTip(cmbSymbol, "Kripto çifti (BTCUSDT; 'AVAX' yazarsan USDT eklenir), hisse (ASELS.IS, AAPL), endeks (^XU100) ya da hakimiyet (BTC.D).");
         cmbInterval = Combo(new[] { "15m", "30m", "1h", "4h", "1d" }, 72);
         cmbInterval.SelectedIndex = 2;
         numDays = Num(7, 2000, 365, 0, 70);
@@ -225,20 +226,21 @@ public partial class Form1 : Form
     private static string[] DefaultSymbols() => new[] { "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT" };
 
     /// <summary>
-    /// Sembol listesi: varsayılanlar + izleme listesindeki Binance çiftleri. Yazarken öneri için Binance'in tüm spot çiftleri.
+    /// Sembol listesi: varsayılanlar + izleme listesindeki tüm semboller (kripto, hisse, hakimiyet).
+    /// Yazarken öneri için Binance'in tüm spot çiftleri ve izleme listesi.
     /// </summary>
     private async Task LoadSymbolSuggestionsAsync()
     {
         try
         {
             var watch = MarketWatchSettings.Load().Groups.SelectMany(g => g.Symbols)
-                .Where(s => AssetCatalog.Classify(s) == AssetSource.Binance);
+                .Select(s => s.Trim().ToUpperInvariant()).Where(s => s.Length > 0).Distinct().ToList();
             foreach (var s in watch)
                 if (!cmbSymbol.Items.Contains(s)) cmbSymbol.Items.Add(s);
 
             await AssetCatalog.EnsureBinanceSymbolsAsync();
             var auto = new AutoCompleteStringCollection();
-            auto.AddRange(AssetCatalog.BinanceSymbols.Select(x => x.Symbol).OrderBy(x => x).ToArray());
+            auto.AddRange(AssetCatalog.BinanceSymbols.Select(x => x.Symbol).Concat(watch).Distinct().OrderBy(x => x).ToArray());
             string text = cmbSymbol.Text;
             cmbSymbol.AutoCompleteCustomSource = auto;
             cmbSymbol.Text = text;
@@ -246,20 +248,36 @@ public partial class Form1 : Form
         catch { /* öneriler olmadan da yazılabilir */ }
     }
 
-    private static readonly string[] Quotes = { "USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "TRY", "EUR", "TUSD", "DAI" };
+    /// <summary>"btc", "BTC/USDT", "avax" gibi yazımları Binance çift adına çevirir; hisse / endeks sembollerine dokunmaz.</summary>
+    internal static string NormalizeSymbol(string text) => AssetCatalog.NormalizeLabSymbol(text);
 
-    /// <summary>"btc", "BTC/USDT", "avax" gibi yazımları Binance çift adına çevirir (ör. BTCUSDT, AVAXUSDT).</summary>
-    internal static string NormalizeSymbol(string text)
+    /// <summary>
+    /// Test verisi: Binance çiftleri yerel önbellekten; hisse / endeks (Yahoo Finance) ve hakimiyet (TradingView) doğrudan indirilir.
+    /// </summary>
+    private Task<List<Candle>> LoadTestCandlesAsync(string symbol, string interval, int days, IProgress<string>? progress,
+        CancellationToken ct = default) =>
+        _assets.GetBacktestCandlesAsync(_repo, symbol, interval, DateTime.UtcNow.AddDays(-days), progress, ct);
+
+    /// <summary>
+    /// Kripto dışı semboller için ayarları düzeltir: funding (vadeli kripto ücreti) yok, yıllıklaştırma
+    /// borsanın açık olduğu mum sayısına göre (ör. BIST günlükte ~250, 365 değil).
+    /// </summary>
+    private static BacktestSettings AdjustForAsset(BacktestSettings s, string symbol, IReadOnlyList<Candle> candles)
     {
-        string t = text.Trim().ToUpperInvariant().Replace("/", "").Replace("-", "").Replace(" ", "");
-        if (t.Length == 0) return t;
-        var list = AssetCatalog.BinanceSymbols;
-        if (list.Count > 0)
-        {
-            if (!list.Any(x => x.Symbol == t) && list.Any(x => x.Symbol == t + "USDT")) t += "USDT";
-        }
-        else if (!Quotes.Any(q => t.Length > q.Length && t.EndsWith(q, StringComparison.Ordinal))) t += "USDT";
-        return t;
+        if (AssetCatalog.Classify(symbol) == AssetSource.Binance) return s;
+        s.FundingRatePer8h = 0;
+        s.PeriodsPerYear = AssetDataService.EstimatePeriodsPerYear(candles, s.PeriodsPerYear);
+        return s;
+    }
+
+    /// <summary>Kaynak istenenden kısa geçmiş verdiyse kullanıcıya not.</summary>
+    private static string ShortHistoryNote(string symbol, List<Candle> candles, int days)
+    {
+        if (candles.Count == 0 || AssetCatalog.Classify(symbol) == AssetSource.Binance) return "";
+        var requested = DateTime.UtcNow.AddDays(-days);
+        return candles[0].OpenTime > requested.AddDays(Math.Max(7, days * 0.1))
+            ? $"  ·  Not: {AssetCatalog.SourceName(AssetCatalog.Classify(symbol))} bu zaman diliminde daha eski veri vermiyor"
+            : "";
     }
 
     private void NormalizeSymbolBox()
@@ -268,7 +286,7 @@ public partial class Form1 : Form
         if (s.Length > 0 && s != cmbSymbol.Text) cmbSymbol.Text = s;
     }
 
-    /// <summary>Seçili / yazılı sembol (Binance çift adı). Boşsa hata verir.</summary>
+    /// <summary>Seçili / yazılı sembol (Binance çifti, hisse, endeks ya da hakimiyet). Boşsa hata verir.</summary>
     private string CurrentSymbol
     {
         get
@@ -391,18 +409,20 @@ public partial class Form1 : Form
             var (span, perYear) = Intervals[interval];
 
             var progress = new Progress<string>(msg => lblStatus.Text = msg);
-            var candles = await _repo.GetCandlesAsync(
-                symbol, interval, DateTime.UtcNow.AddDays(-days), progress);
+            var candles = await LoadTestCandlesAsync(symbol, interval, days, progress);
 
             if (candles.Count < 200)
             {
-                MessageBox.Show("Yeterli veri yok. Gün sayısını artır ya da zaman dilimini küçült.");
+                MessageBox.Show($"Yeterli veri yok ({candles.Count} mum, en az 200 gerekir). Gün sayısını artır ya da zaman dilimini küçült." +
+                    (AssetCatalog.Classify(symbol) == AssetSource.Yahoo
+                        ? "\n\nHisselerde 15m/30m için en fazla ~60 gün, 1h/4h için ~2 yıl geçmiş alınabilir; borsa yalnızca işlem saatlerinde mum üretir."
+                        : ""));
                 return;
             }
 
             IStrategy strategy = new RuleBasedStrategy(def);
 
-            var settings = ReadSettings(perYear).ForStrategy(def);   // stratejinin iz süren stopu dahil
+            var settings = AdjustForAsset(ReadSettings(perYear).ForStrategy(def), symbol, candles);   // stratejinin iz süren stopu dahil
 
             lblStatus.Text = "Backtest çalışıyor...";
             var data = candles;
@@ -411,7 +431,8 @@ public partial class Form1 : Form
 
             ShowResults(symbol, interval, span, candles, strategy, settings, result);
             SetStressContext(candles, strategy, settings, cmbStrategy.Text);
-            lblStatus.Text = $"Hazır. Veri: {candles[0].OpenTime:yyyy-MM-dd} → {candles[^1].OpenTime:yyyy-MM-dd} (UTC)";
+            lblStatus.Text = $"Hazır. Veri: {candles[0].OpenTime:yyyy-MM-dd} → {candles[^1].OpenTime:yyyy-MM-dd} (UTC)" +
+                ShortHistoryNote(symbol, candles, days);
         }
         catch (Exception ex)
         {

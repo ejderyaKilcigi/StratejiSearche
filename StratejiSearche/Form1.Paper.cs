@@ -145,6 +145,13 @@ public partial class Form1
         try
         {
             string symbol = CurrentSymbol;
+            if (AssetCatalog.Classify(symbol) != AssetSource.Binance)
+            {
+                lblPaperStatus.Text = $"{symbol}: paper trading canlı Binance fiyatıyla çalışır, yalnızca kripto çiftlerinde (ör. BTCUSDT) kullanılabilir. " +
+                                      "Hisseleri Backtest, Tarama ve Walk-forward ile test edebilirsin.";
+                btnPaperStart.Enabled = true;
+                return;
+            }
             string interval = (string)cmbInterval.SelectedItem!;
             var (span, perYear) = Intervals[interval];
             var settings = ReadSettings(perYear);

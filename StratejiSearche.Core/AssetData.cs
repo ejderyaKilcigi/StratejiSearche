@@ -110,6 +110,29 @@ public static class AssetCatalog
         return BinanceLike.IsMatch(symbol) ? AssetSource.Binance : AssetSource.Yahoo;
     }
 
+    private static readonly string[] LabQuotes = { "USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "TRY", "EUR", "TUSD", "DAI" };
+
+    /// <summary>
+    /// Laboratuvara yazılan sembolü düzeltir. Kripto için "btc", "BTC/USDT", "avax" → BTCUSDT, AVAXUSDT.
+    /// Hisse / endeks / hakimiyet sembollerine (ASELS.IS, AAPL, ^XU100, BTC.D) dokunmaz.
+    /// </summary>
+    public static string NormalizeLabSymbol(string text)
+    {
+        string raw = text.Trim().ToUpperInvariant();
+        if (raw.Length == 0) return raw;
+        if (IsDominance(raw) || raw.IndexOfAny(new[] { '.', '^', '=' }) >= 0) return raw;
+        string t = raw.Replace("/", "").Replace("-", "").Replace(" ", "");
+        var set = _binance;
+        if (set.Count > 0)
+        {
+            if (set.Contains(t)) return t;
+            if (set.Contains(t + "USDT")) return t + "USDT";
+            return raw;   // Binance'te yok: hisse (AAPL, BRK-B) olarak Yahoo'dan okunur
+        }
+        if (!LabQuotes.Any(q => t.Length > q.Length && t.EndsWith(q, StringComparison.Ordinal))) t += "USDT";
+        return t;
+    }
+
     public static string SourceName(AssetSource s) => s switch
     {
         AssetSource.Binance => "Binance",
@@ -568,6 +591,41 @@ public class AssetDataService : ILiveCandleSource
         catch (Exception) when (!ct.IsCancellationRequested) { /* yedek kaynağa geç */ }
         if (AssetCatalog.DominanceKey(symbol) is not { Length: > 0 }) return new();
         return await _dominance.Value.GetCandlesAsync(symbol, span, startUtc, ct);
+    }
+
+    /// <summary>
+    /// Strateji testi (backtest, tarama, walk-forward) için geçmiş: startUtc'den bugüne, yalnızca kapanmış mumlar.
+    /// Binance çiftleri yerel önbellekten (CandleRepository), hisse / endeks (Yahoo) ve hakimiyet (TradingView) doğrudan indirilir.
+    /// Yahoo gün içi aralıklarda geriye sınırlı veri verir (15m/30m ~60 gün, 1h/4h ~2 yıl).
+    /// </summary>
+    public async Task<List<Candle>> GetBacktestCandlesAsync(CandleRepository repo, string symbol, string interval, DateTime startUtc,
+        IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        var source = AssetCatalog.Classify(symbol);
+        if (source == AssetSource.Binance)
+            return await repo.GetCandlesAsync(symbol, interval, startUtc, progress, ct);
+        progress?.Report($"{symbol} {interval}: {AssetCatalog.SourceName(source)} verisi indiriliyor...");
+        var span = AlertEvaluator.IntervalSpan(interval);
+        var now = DateTime.UtcNow;
+        var all = await GetCandlesAsync(symbol, interval, startUtc, now + span, ct);
+        return ClosedSince(all, startUtc, span, now);
+    }
+
+    /// <summary>startUtc'den sonra açılmış ve kapanmış mumlar.</summary>
+    public static List<Candle> ClosedSince(IEnumerable<Candle> candles, DateTime startUtc, TimeSpan span, DateTime nowUtc) =>
+        candles.Where(c => c.OpenTime >= startUtc && c.OpenTime + span <= nowUtc).ToList();
+
+    /// <summary>
+    /// Yıllık mum sayısını veriden tahmin eder (Sharpe yıllıklaştırması için). Borsalar 7/24 açık olmadığından
+    /// hisselerde sabit kripto değerleri (ör. günlükte 365) fazla gelir; BIST günlükte ~250 çıkar.
+    /// Veri bir aydan kısaysa fallback döner.
+    /// </summary>
+    public static double EstimatePeriodsPerYear(IReadOnlyList<Candle> candles, double fallback)
+    {
+        if (candles.Count < 20) return fallback;
+        double days = (candles[^1].OpenTime - candles[0].OpenTime).TotalDays;
+        if (days < 30) return fallback;
+        return Math.Min(fallback, (candles.Count - 1) / (days / 365.25));
     }
 
     public Task<List<Candle>> GetSinceAsync(string symbol, string interval, TimeSpan span, DateTime fromOpenUtc, CancellationToken ct) =>

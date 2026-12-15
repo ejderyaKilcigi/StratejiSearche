@@ -276,14 +276,14 @@ public partial class Form1
             var (_, perYear) = Intervals[interval];
 
             var dataProgress = new Progress<string>(m => lblStatus.Text = m);
-            var candles = await _repo.GetCandlesAsync(symbol, interval, DateTime.UtcNow.AddDays(-days), dataProgress);
+            var candles = await LoadTestCandlesAsync(symbol, interval, days, dataProgress, ct);
             if (candles.Count < 500)
             {
                 MessageBox.Show("Tarama için en az 500 mum gerekir. Gün sayısını artır.");
                 return;
             }
 
-            var settings = ReadSettings(perYear);   // funding dahil, backtest ile aynı ayarlar
+            var settings = AdjustForAsset(ReadSettings(perYear), symbol, candles);   // funding dahil, backtest ile aynı ayarlar
             double ratio = (double)numTrain.Value / 100.0;
 
             _op.Begin(total);

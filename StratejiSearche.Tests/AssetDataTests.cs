@@ -150,6 +150,59 @@ public class AssetDataTests
     }
 
     [Fact]
+    public void Lab_symbol_normalization_keeps_stocks_and_fixes_crypto()
+    {
+        LoadSampleBinance();
+        Assert.Equal("BTCUSDT", AssetCatalog.NormalizeLabSymbol("btc"));
+        Assert.Equal("BTCUSDT", AssetCatalog.NormalizeLabSymbol("BTC/USDT"));
+        Assert.Equal("ETHBTC", AssetCatalog.NormalizeLabSymbol("eth-btc"));
+        Assert.Equal("ASELS.IS", AssetCatalog.NormalizeLabSymbol(" asels.is "));
+        Assert.Equal("AAPL", AssetCatalog.NormalizeLabSymbol("aapl"));
+        Assert.Equal("BRK-B", AssetCatalog.NormalizeLabSymbol("BRK-B"));
+        Assert.Equal("^XU100", AssetCatalog.NormalizeLabSymbol("^xu100"));
+        Assert.Equal("BTC.D", AssetCatalog.NormalizeLabSymbol("btc.d"));
+        Assert.Equal(AssetSource.Yahoo, AssetCatalog.Classify(AssetCatalog.NormalizeLabSymbol("asels.is")));
+    }
+
+    [Fact]
+    public void Lab_symbol_normalization_without_binance_list()
+    {
+        AssetCatalog.SetBinanceSymbols(new());
+        try
+        {
+            Assert.Equal("AVAXUSDT", AssetCatalog.NormalizeLabSymbol("avax"));
+            Assert.Equal("ASELS.IS", AssetCatalog.NormalizeLabSymbol("asels.is"));   // eskiden ASELS.ISUSDT oluyordu
+            Assert.Equal("USDT.D", AssetCatalog.NormalizeLabSymbol("usdt.d"));
+        }
+        finally { LoadSampleBinance(); }
+    }
+
+    [Fact]
+    public void Backtest_history_keeps_only_closed_candles_after_start()
+    {
+        var day = TimeSpan.FromDays(1);
+        var t0 = new DateTime(2026, 3, 2, 7, 0, 0, DateTimeKind.Utc);
+        var list = Enumerable.Range(0, 5).Select(i => new Candle(t0.AddDays(i), 1, 1, 1, 1, 1)).ToList();
+        var now = t0.AddDays(4).AddHours(3);   // son mum henüz kapanmadı
+        var res = AssetDataService.ClosedSince(list, t0.AddHours(1), day, now);
+        Assert.Equal(3, res.Count);
+        Assert.Equal(t0.AddDays(1), res[0].OpenTime);
+        Assert.Equal(t0.AddDays(3), res[^1].OpenTime);
+    }
+
+    [Fact]
+    public void Periods_per_year_follow_trading_days()
+    {
+        // yalnızca hafta içi günlük mumlar (borsa): yılda ~260
+        var list = new List<Candle>();
+        for (var d = new DateTime(2025, 1, 1, 7, 0, 0, DateTimeKind.Utc); d < new DateTime(2026, 1, 1); d = d.AddDays(1))
+            if (d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) list.Add(new Candle(d, 1, 1, 1, 1, 1));
+        double py = AssetDataService.EstimatePeriodsPerYear(list, 365);
+        Assert.InRange(py, 250, 265);
+        Assert.Equal(365, AssetDataService.EstimatePeriodsPerYear(list.Take(10).ToList(), 365));   // az veri: varsayılan
+    }
+
+    [Fact]
     public void Dominance_history_is_stored_locally()
     {
         string db = Path.Combine(Path.GetTempPath(), $"dom_{Guid.NewGuid():N}.db");

@@ -154,12 +154,12 @@ public partial class Form1
             string symbol = CurrentSymbol;
             string interval = (string)cmbInterval.SelectedItem!;
             var (_, perYear) = Intervals[interval];
-            var candles = await _repo.GetCandlesAsync(symbol, interval, DateTime.UtcNow.AddDays(-(int)numDays.Value),
-                new Progress<string>(m => lblStatus.Text = m));
+            var candles = await LoadTestCandlesAsync(symbol, interval, (int)numDays.Value,
+                new Progress<string>(m => lblStatus.Text = m), ct);
             if (candles.Count < 500) { MessageBox.Show("Walk-forward için en az 500 mum gerekir. Gün sayısını artır."); return; }
 
             var segs = WalkForward.Segments(candles.Count, opt);   // pencere hatası varsa hemen söylensin
-            var settings = ReadSettings(perYear);
+            var settings = AdjustForAsset(ReadSettings(perYear), symbol, candles);
             _op.Begin(combos);
             var progress = new Progress<int>(n => lblStatus.Text = $"Walk-forward: {n:N0} / {combos:N0} kombinasyon ({segs.Count} pencere)" + _op.Report(n));
             var result = await Task.Run(() => WalkForward.Run(def, candles, ranges, settings, opt, progress, ct), ct);
