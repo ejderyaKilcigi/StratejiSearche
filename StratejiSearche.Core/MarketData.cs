@@ -137,6 +137,17 @@ public class ChartIndicator
         IndicatorKind.AlphaTrend => new() { new AreaFill { From = 0, To = 1, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 25 } },
         _ => new()
     };
+
+    /// <summary>Operandın varsayılan alanları: Pine göstergelerinde script'teki fill(...) çağrıları.</summary>
+    public static List<AreaFill> DefaultFills(Operand op)
+    {
+        if (op.Kind != IndicatorKind.Pine) return DefaultFills(op.Kind);
+        var s = PineLibrary.Script(op.Script);
+        if (s == null) return new();
+        return s.Fills.Where(f => f.From < s.Plots.Count && f.To < s.Plots.Count && f.From != f.To)
+            .Select(f => new AreaFill { From = f.From, To = f.To, UpColor = f.Color ?? "#26A69A", DownColor = f.Color ?? "#EF5350", Opacity = 15 })
+            .ToList();
+    }
 }
 
 /// <summary>
@@ -319,4 +330,8 @@ public class MarketWatchSettings
         IndicatorKind.Sott => new[] { 1020.0, 1080.0 },
         _ => Array.Empty<double>()
     };
+
+    /// <summary>Operandın kılavuz çizgileri: Pine göstergelerinde hline(...) seviyeleri.</summary>
+    public static double[] GuideLevels(Operand op) =>
+        op.Kind == IndicatorKind.Pine ? PineLibrary.Script(op.Script)?.HLines.ToArray() ?? Array.Empty<double>() : GuideLevels(op.Kind);
 }

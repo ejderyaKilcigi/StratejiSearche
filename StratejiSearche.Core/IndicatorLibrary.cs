@@ -206,6 +206,9 @@ public static partial class IndicatorLibrary
             case IndicatorKind.TillsonT3:
             case IndicatorKind.MavilimW:
                 return ComputeKivanc(o, c);
+
+            case IndicatorKind.Pine:
+                return PineLibrary.Compute(o, c);
         }
         return NanArray(n);
     }

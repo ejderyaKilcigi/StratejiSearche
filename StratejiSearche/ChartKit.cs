@@ -1,4 +1,5 @@
 ﻿using StratejiSearche.Core;
+using StratejiSearche.Core.Pine;
 
 namespace StratejiSearche;
 
@@ -136,7 +137,60 @@ public static class ChartKit
         _ => null
     };
 
-    public static string PanelTitle(string key) => key switch
+    /// <summary>
+    /// Operandın çizileceği panel. Pine göstergeleri: overlay=true ise fiyat paneli, değilse kendi paneli ("pine:ad");
+    /// sinyal çıktıları (plotshape) her zaman fiyat panelinde mumun altına/üstüne işaret olarak çizilir.
+    /// </summary>
+    public static string? PanelKey(Operand o)
+    {
+        if (o.Kind != IndicatorKind.Pine) return PanelKey(o.Kind, o.Output);
+        var s = PineLibrary.Script(o.Script);
+        if (s == null) return "pine:" + o.Script;
+        if (s.Overlay) return "price";
+        if (o.Output >= 0 && o.Output < s.Plots.Count && s.Plots[o.Output].Kind == PinePlotKind.Signal) return "price";
+        return "pine:" + o.Script;
+    }
+
+    /// <summary>Panelleri sabit sırayla dizer; Pine göstergelerinin panelleri en sona eklenir.</summary>
+    public static List<ChartPanel> OrderPanels(Dictionary<string, ChartPanel> panels) =>
+        PanelOrder.Where(panels.ContainsKey).Select(k => panels[k])
+            .Concat(panels.Where(kv => Array.IndexOf(PanelOrder, kv.Key) < 0).Select(kv => kv.Value))
+            .ToList();
+
+    /// <summary>
+    /// Grafikte çizilecek değerler: Pine sinyal çıktısı (1/0) mumun altında/üstünde nokta olur, gizli çıktılar çizilmez (null).
+    /// Diğer göstergelerde değerler aynen döner.
+    /// </summary>
+    public static double[]? ChartValues(Operand o, double[] y, IReadOnlyList<Candle> candles)
+    {
+        if (o.Kind != IndicatorKind.Pine) return y;
+        var s = PineLibrary.Script(o.Script);
+        if (s == null || o.Output < 0 || o.Output >= s.Plots.Count) return y;
+        var p = s.Plots[o.Output];
+        if (p.Hidden) return null;
+        if (p.Kind != PinePlotKind.Signal) return y;
+        var r = new double[y.Length];
+        for (int i = 0; i < y.Length && i < candles.Count; i++)
+        {
+            if (double.IsNaN(y[i]) || y[i] == 0) { r[i] = double.NaN; continue; }
+            bool below = p.Below || y[i] < 0;
+            double h = (double)candles[i].High, l = (double)candles[i].Low, pad = (h - l) * 0.15;
+            r[i] = below ? l - pad : h + pad;
+        }
+        return r;
+    }
+
+    /// <summary>Pine çıktısı nokta olarak mı çizilir (sinyal ya da plot.style_circles/cross).</summary>
+    public static bool IsDots(Operand o)
+    {
+        if (o.Kind == IndicatorKind.ParabolicSar) return true;
+        if (o.Kind != IndicatorKind.Pine) return false;
+        var s = PineLibrary.Script(o.Script);
+        if (s == null || o.Output < 0 || o.Output >= s.Plots.Count) return false;
+        return s.Plots[o.Output].Kind == PinePlotKind.Signal || s.Plots[o.Output].Dots;
+    }
+
+    public static string PanelTitle(string key) => key.StartsWith("pine:") ? key[5..] : key switch
     {
         "vol" => "Hacim",
         "rsi" => "RSI",
@@ -181,6 +235,12 @@ public static class ChartKit
     public static List<Operand> ExpandForChart(Operand op)
     {
         Operand O(int k) => Operand.Of(op.Kind, op.P1, op.P2, op.P3, k, op.P4);
+        if (op.Kind == IndicatorKind.Pine)
+        {
+            // Pine: script'in tüm çıktıları (sıra = plot sırası; script'teki fill(...) bu sırayı kullanır)
+            int count = PineLibrary.Script(op.Script)?.Plots.Count ?? 1;
+            return Enumerable.Range(0, Math.Max(1, count)).Select(k => op.WithOutput(k)).ToList();
+        }
         return op.Kind switch
         {
             IndicatorKind.Bollinger or IndicatorKind.Donchian or IndicatorKind.Adx => new() { O(0), O(1), O(2) },
@@ -200,8 +260,9 @@ public static class ChartKit
     public static string DisplayName(Operand op)
     {
         if (ExpandForChart(op).Count <= 1) return op.Describe();
-        var info = IndicatorCatalog.Get(op.Kind);
-        return $"{info.Name}({op.ArgsText()})";
+        var info = IndicatorCatalog.For(op);
+        string args = op.ArgsText();
+        return args.Length == 0 ? info.Name : $"{info.Name}({args})";
     }
 
     public static ScottPlot.Color DefaultColor(int index) => SeriesPalette[index % SeriesPalette.Length];
@@ -225,28 +286,34 @@ public static class ChartKit
 
         void AddSeries(Operand o)
         {
-            string? key = PanelKey(o.Kind, o.Output);
+            string? key = PanelKey(o);
             if (key == null || o.Kind == IndicatorKind.Price) return;
             if (!seen.Add(o.Key())) return;
 
-            var (sx, sy) = CleanSeries(xAxis, IndicatorLibrary.Compute(o, candles));
+            var y = ChartValues(o, IndicatorLibrary.Compute(o, candles), candles);
+            if (y == null) return;
+            var (sx, sy) = CleanSeries(xAxis, y);
             if (sx.Length == 0) return;
 
-            Get(key).Lines.Add(new ChartSeries
+            var target = Get(key);
+            target.Lines.Add(new ChartSeries
             {
                 Name = o.Describe(),
                 X = sx,
                 Y = sy,
                 LineColor = SeriesPalette[colorIdx++ % SeriesPalette.Length],
-                Dots = o.Kind == IndicatorKind.ParabolicSar
+                Dots = IsDots(o)
             });
+            if (o.Kind == IndicatorKind.Pine)
+                foreach (var lv in MarketWatchSettings.GuideLevels(o))
+                    if (key != "price" && !target.HLines.Contains(lv)) target.HLines.Add(lv);
         }
 
         foreach (var (op, other) in pairs)
         {
             if (op.Kind == IndicatorKind.Constant)
             {
-                string? key = other.Kind == IndicatorKind.Constant ? null : PanelKey(other.Kind, other.Output);
+                string? key = other.Kind == IndicatorKind.Constant ? null : PanelKey(other);
                 if (key != null)
                 {
                     var target = Get(key);
@@ -263,7 +330,7 @@ public static class ChartKit
             }
         }
 
-        return PanelOrder.Where(panels.ContainsKey).Select(k => panels[k]).ToList();
+        return OrderPanels(panels);
     }
 
     public static (double[] X, double[] Y) CleanSeries(double[] xs, double[] ys)

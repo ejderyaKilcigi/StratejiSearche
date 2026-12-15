@@ -21,6 +21,15 @@ public class OperandEditor : GroupBox
     private readonly ComboBox _tf = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private bool _loading;
 
+    /// <summary>Listedeki seçenekler: yerleşik göstergeler ve kullanıcının Pine Script göstergeleri.</summary>
+    private readonly List<(IndicatorKind Kind, string? Script)> _entries = new();
+
+    /// <summary>Gösterge türü (ya da Pine göstergesi) değiştiğinde.</summary>
+    public event EventHandler? KindChanged;
+
+    /// <summary>Pine göstergeleri listede bu önekle gösterilir.</summary>
+    public const string PinePrefix = "Pine: ";
+
     /// <summary>
     /// Kutular yazı boyutuna göre yerleşir (tablo düzeni): yüksek DPI ya da büyük yazıda kesilmez. Satır sayısı sabittir;
     /// gösterge değişince kutu boyu değişmez, kullanılmayan parametre satırı boş kalır.
@@ -39,8 +48,9 @@ public class OperandEditor : GroupBox
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        foreach (var info in IndicatorCatalog.All) _kind.Items.Add(info.Name);
-        _kind.Width = Math.Max(S(270), WidestItem(_kind));
+        FillKinds(null);
+        // uzun Pine adları kutuyu büyütüp pencereyi kaydırmasın: liste açılınca tam genişlikte görünür
+        _kind.Width = Math.Clamp(WidestItem(_kind), S(270), S(340));
         _output.Width = _kind.Width;
         tbl.Controls.Add(_kind, 0, 0);
         tbl.SetColumnSpan(_kind, 2);
@@ -78,8 +88,57 @@ public class OperandEditor : GroupBox
             "Göstergeyi daha büyük bir zaman diliminde hesapla (ör. 1s grafikte 4s EMA ile trend filtresi).\n" +
             "Yalnızca kapanmış büyük mumlar kullanılır, ileriye bakılmaz. Grafikten küçük ya da eşit seçilirse grafiğin zaman dilimi kullanılır.");
 
-        _kind.SelectedIndexChanged += (_, _) => { if (!_loading) RefreshFields(null); };
+        _kind.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_loading) RefreshFields(null);
+            KindChanged?.Invoke(this, EventArgs.Empty);
+        };
         Value = Operand.Of(IndicatorKind.Price);
+    }
+
+    /// <summary>Seçenek listesini kurar. <paramref name="keep"/> listede yoksa (silinmiş Pine göstergesi) yine de eklenir.</summary>
+    private void FillKinds(Operand? keep)
+    {
+        _entries.Clear();
+        _kind.Items.Clear();
+        foreach (var info in IndicatorCatalog.All)
+        {
+            _entries.Add((info.Kind, null));
+            _kind.Items.Add(info.Name);
+        }
+        var names = PineLibrary.Names();
+        if (keep is { Kind: IndicatorKind.Pine, Script: not null } && !names.Contains(keep.Script, StringComparer.OrdinalIgnoreCase))
+            names.Add(keep.Script);
+        foreach (var n in names)
+        {
+            _entries.Add((IndicatorKind.Pine, n));
+            _kind.Items.Add(PinePrefix + n + (PineLibrary.Get(n) == null ? " (bulunamadı)" : ""));
+        }
+        _kind.DropDownWidth = Math.Max(_kind.Width, WidestItem(_kind));
+    }
+
+    /// <summary>Pine göstergeleri eklendi/silindi: listeyi yeniler, seçili değeri korur.</summary>
+    public void ReloadKinds()
+    {
+        var v = Value;
+        _loading = true;
+        FillKinds(v);
+        _loading = false;
+        Value = v;
+        KindChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private int IndexOf(Operand o)
+    {
+        if (o.Kind == IndicatorKind.Pine)
+            return _entries.FindIndex(e => e.Kind == IndicatorKind.Pine && string.Equals(e.Script, o.Script, StringComparison.OrdinalIgnoreCase));
+        return _entries.FindIndex(e => e.Kind == o.Kind);
+    }
+
+    private Operand CurrentBase()
+    {
+        var e = _entries[Math.Max(0, _kind.SelectedIndex)];
+        return new Operand { Kind = e.Kind, Script = e.Script };
     }
 
     /// <summary>Kontrol gizlendiğinde de yüksekliğini koruyan hücre (kutu boyu ve satırların yeri değişmez).</summary>
@@ -100,8 +159,9 @@ public class OperandEditor : GroupBox
     {
         get
         {
-            var info = IndicatorCatalog.All[_kind.SelectedIndex];
-            var o = new Operand { Kind = info.Kind, Output = Math.Max(0, _output.SelectedIndex) };
+            var o = CurrentBase();
+            var info = IndicatorCatalog.For(o);
+            o.Output = Math.Max(0, _output.SelectedIndex);
             for (int i = 0; i < info.Params.Length && i < MaxParams; i++)
                 o.SetParam(i, info.Params[i].Choices != null ? Math.Max(0, _choices[i].SelectedIndex) : (double)_nums[i].Value);
             if (info.Kind != IndicatorKind.Constant && _tf.SelectedIndex > 0) o.Timeframe = MultiTimeframe.Names[_tf.SelectedIndex];
@@ -110,7 +170,8 @@ public class OperandEditor : GroupBox
         set
         {
             _loading = true;
-            _kind.SelectedIndex = Array.FindIndex(IndicatorCatalog.All, x => x.Kind == value.Kind);
+            if (IndexOf(value) < 0) FillKinds(value);
+            _kind.SelectedIndex = Math.Max(0, IndexOf(value));
             RefreshFields(value);
             int tfi = Array.IndexOf(MultiTimeframe.Names, value.Timeframe ?? "");
             _tf.SelectedIndex = tfi > 0 ? tfi : 0;
@@ -120,7 +181,7 @@ public class OperandEditor : GroupBox
 
     private void RefreshFields(Operand? source)
     {
-        var info = IndicatorCatalog.All[_kind.SelectedIndex];
+        var info = IndicatorCatalog.For(CurrentBase());
 
         _output.Items.Clear();
         foreach (var name in info.Outputs) _output.Items.Add(name);
@@ -505,6 +566,16 @@ public class ConditionDialog : Form
         var (btnOk, btnCancel, buttons) = DialogButtons();
         AcceptButton = btnOk;
         CancelButton = btnCancel;
+        var btnPine = FitButton("Pine Script göstergeleri...", 150);
+        btnPine.Margin = new Padding(3, 3, 24, 3);
+        new ToolTip().SetToolTip(btnPine, "TradingView Pine Script kodundan gösterge ekleyin; kaydedince listede \"Pine: ad\" olarak çıkar.");
+        btnPine.Click += (_, _) =>
+        {
+            using (var pe = new PineEditorForm()) pe.ShowDialog(this);
+            _left.ReloadKinds();
+            _right.ReloadKinds();
+        };
+        buttons.Controls.Add(btnPine);   // sağdan sola dizilir: Tamam / İptal'in solunda
 
         var root = Column();
         root.Location = new Point(Padding.Left, Padding.Top);

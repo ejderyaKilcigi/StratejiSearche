@@ -88,13 +88,13 @@ public static class ParameterSweep
                 for (int side = 0; side < 2; side++)
                 {
                     var o = side == 0 ? cond.Left : cond.Right;
-                    var info = IndicatorCatalog.Get(o.Kind);
+                    var info = IndicatorCatalog.For(o);
 
                     for (int p = 0; p < info.Params.Length; p++)
                     {
                         var pi = info.Params[p];
                         string key = string.Create(CultureInfo.InvariantCulture,
-                            $"{o.Kind}|{p}|{o.P1}|{o.P2}|{o.P3}|{o.P4}");
+                            $"{o.Kind}|{o.Script}|{p}|{o.P1}|{o.P2}|{o.P3}|{o.P4}");
                         var target = new SlotTarget(g, ci, side, p);
 
                         if (byKey.TryGetValue(key, out var existing))

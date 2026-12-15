@@ -18,6 +18,8 @@
             SetDefaultFormIcon();
             // Kurulu sürümde açılışta yeni sürüm var mı bak; varsa sor ve güncelle
             UpdateService.CheckAtStartup();
+            // Pine Script göstergeleri klasörüne örnek gösterge (bir kez)
+            Core.PineLibrary.EnsureSample();
             // Uygulama Piyasa Takibi ile açılır; Strateji Laboratuvarı oradaki düğmeyle açılır
             Application.Run(new MarketWatchForm());
         }

@@ -739,7 +739,7 @@ public partial class MarketWatchForm : Form
 
     private void EditIndicators()
     {
-        using var dlg = new IndicatorPickerForm(_settings.ChartIndicators);
+        using var dlg = new IndicatorPickerForm(_settings.ChartIndicators, _closed);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _settings.ChartIndicators = dlg.Result;
         _settings.Save();
@@ -783,7 +783,7 @@ public partial class MarketWatchForm : Form
         {
             var ind = _settings.ChartIndicators[idx];
             var ops = ExpandForChart(ind.Op);
-            string mainKey = PanelKey(ops[0].Kind, ops[0].Output) ?? "price";
+            string mainKey = PanelKey(ops[0]) ?? "price";
 
             // her çıktının x/y dizileri (Ichimoku bulutu son mumdan sonrasına da uzar)
             var outX = new double[ops.Count][];
@@ -809,33 +809,36 @@ public partial class MarketWatchForm : Form
                 outX[k] = x;
                 outY[k] = y;
 
-                string key = PanelKey(o.Kind, o.Output) ?? "price";
+                string key = PanelKey(o) ?? "price";
+                var shown = ChartValues(o, y, candles);
+                // gizli Pine çıktısı (alertcondition, display.none) çizilmez; sinyaller tek başına panel açmaz
+                bool ownsPanel = shown != null && !(o.Kind == IndicatorKind.Pine && key == "price" && key != mainKey);
                 var panel = Get(key);
                 if (!legend.TryGetValue(key, out var list)) legend[key] = list = new();
-                if (!list.Contains(ind)) list.Add(ind);
-                if (!ind.Visible) continue;
+                if (!list.Contains(ind) && (ownsPanel || key == mainKey)) list.Add(ind);
+                if (!ind.Visible || shown == null) continue;
 
-                var (sx, sy) = CleanSeries(x, y);
+                var (sx, sy) = CleanSeries(x, shown);
                 if (sx.Length == 0) continue;
                 panel.Lines.Add(new ChartSeries
                 {
                     Name = o.Describe(), X = sx, Y = sy,
                     LineColor = ColorOf(ind, k, idx).WithAlpha((byte)Math.Round(ind.OpacityOf(k) * 2.55)),
                     Width = ind.WidthOf(k),
-                    Dots = o.Kind == IndicatorKind.ParabolicSar
+                    Dots = IsDots(o)
                 });
             }
 
             if (!ind.Visible) continue;
 
-            foreach (var level in MarketWatchSettings.GuideLevels(ind.Op.Kind))
+            foreach (var level in MarketWatchSettings.GuideLevels(ind.Op))
             {
                 var main = Get(mainKey);
                 if (!main.HLines.Contains(level)) main.HLines.Add(level);
             }
 
             // alan boyamaları
-            foreach (var fill in ind.Fills ?? ChartIndicator.DefaultFills(ind.Op.Kind))
+            foreach (var fill in ind.Fills ?? ChartIndicator.DefaultFills(ind.Op))
             {
                 if (fill.From < 0 || fill.From >= ops.Count || fill.To >= ops.Count || fill.To == fill.From) continue;
                 var fx = outX[fill.From];
@@ -851,7 +854,7 @@ public partial class MarketWatchForm : Form
                     if (outX[fill.To].Length > fx.Length) { fx = outX[fill.To]; fa = fa.Concat(Enumerable.Repeat(double.NaN, fx.Length - fa.Length)).ToArray(); }
                     fb = other.Length >= fx.Length ? other : other.Concat(Enumerable.Repeat(double.NaN, fx.Length - other.Length)).ToArray();
                 }
-                string key = PanelKey(ops[fill.From].Kind, ops[fill.From].Output) ?? "price";
+                string key = PanelKey(ops[fill.From]) ?? "price";
                 Get(key).Fills.Add(new ChartFill
                 {
                     X = fx, A = fa, B = fb,
@@ -861,7 +864,7 @@ public partial class MarketWatchForm : Form
             }
         }
         if (!panels.ContainsKey("price")) panels["price"] = CreatePanel("price");
-        return (PanelOrder.Where(panels.ContainsKey).Select(k => panels[k]).ToList(), legend);
+        return (OrderPanels(panels), legend);
     }
 
     // ---- sol üstteki gösterge listesi (her panelde kendi göstergeleri)
@@ -1149,7 +1152,7 @@ public class IndicatorPickerForm : Form
 
     public List<ChartIndicator> Result => _items;
 
-    public IndicatorPickerForm(IEnumerable<ChartIndicator> current)
+    public IndicatorPickerForm(IEnumerable<ChartIndicator> current, IReadOnlyList<Candle>? candles = null)
     {
         Text = "Göstergeler";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -1162,6 +1165,8 @@ public class IndicatorPickerForm : Form
         _items = current.Select(IndicatorStyleForm.Copy).ToList();
 
         var btnAdd = MarketWatchForm.AutoButton("Ekle →");
+        var btnPine = MarketWatchForm.AutoButton("Pine Script ile gösterge yaz...");
+        new ToolTip().SetToolTip(btnPine, "TradingView Pine Script kodu yapıştırarak ya da yazarak kendi göstergenizi ekleyin.");
         var btnDel = MarketWatchForm.AutoButton("Kaldır");
         var btnStyle = MarketWatchForm.AutoButton("Ayarlar...");
         var btnOk = MarketWatchForm.AutoButton("Tamam");
@@ -1172,6 +1177,7 @@ public class IndicatorPickerForm : Form
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         left.Controls.Add(_editor);
         left.Controls.Add(btnAdd);
+        left.Controls.Add(btnPine);
         left.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(290, 0), ForeColor = Theme.Muted,
@@ -1210,6 +1216,20 @@ public class IndicatorPickerForm : Form
             _items.Add(IndicatorStyleForm.CreateWithDefaults(o, _items.Count));
             RefreshList();
             _list.SelectedIndex = _items.Count - 1;
+        };
+        btnPine.Click += (_, _) =>
+        {
+            void AddPine(string name)
+            {
+                var o = Operand.PineOf(name);
+                if (_items.Any(x => x.Op.Key() == o.Key())) return;
+                _items.Add(IndicatorStyleForm.CreateWithDefaults(o, _items.Count));
+                RefreshList();
+                _list.SelectedIndex = _items.Count - 1;
+            }
+            using (var pe = new PineEditorForm(candles, AddPine)) pe.ShowDialog(this);
+            _editor.ReloadKinds();
+            RefreshList();
         };
         btnDel.Click += (_, _) =>
         {
@@ -1251,7 +1271,9 @@ public class IndicatorStyleForm : Form
     private readonly List<Color> _colors = new();
     private readonly FlowLayoutPanel _fillRows = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly List<AreaFill> _fills;
-    private IndicatorKind _kind;
+    private string _kind;
+    /// <summary>Bir göstergenin en fazla çizgi sayısı (Pine göstergelerinde plot sayısı 16'ya kadar).</summary>
+    private const int MaxLines = 16;
 
     public IndicatorStyleForm(ChartIndicator target, int index)
     {
@@ -1268,11 +1290,11 @@ public class IndicatorStyleForm : Form
 
         _editor.Value = target.Op;
         _visible.Checked = target.Visible;
-        _widths.AddRange(Enumerable.Range(0, 4).Select(k => Math.Clamp((decimal)target.WidthOf(k), 0.5m, 8m)));
-        _opacities.AddRange(Enumerable.Range(0, 4).Select(target.OpacityOf));
-        _colors.AddRange(Enumerable.Range(0, 4).Select(k => ColorFor(target, k, _index)));
-        _fills = (target.Fills ?? ChartIndicator.DefaultFills(target.Op.Kind)).Select(f => f.Copy()).ToList();
-        _kind = target.Op.Kind;
+        _widths.AddRange(Enumerable.Range(0, MaxLines).Select(k => Math.Clamp((decimal)target.WidthOf(k), 0.5m, 8m)));
+        _opacities.AddRange(Enumerable.Range(0, MaxLines).Select(target.OpacityOf));
+        _colors.AddRange(Enumerable.Range(0, MaxLines).Select(k => ColorFor(target, k, _index)));
+        _fills = (target.Fills ?? ChartIndicator.DefaultFills(target.Op)).Select(f => f.Copy()).ToList();
+        _kind = KindKey(target.Op);
 
         var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         right.Controls.Add(_visible);
@@ -1304,8 +1326,7 @@ public class IndicatorStyleForm : Form
 
         BuildColorRows();
         // Gösterge türü değişince renk satırları yeni çıktılara göre yenilenir
-        foreach (Control c in _editor.Controls)
-            if (c is ComboBox cb) cb.SelectedIndexChanged += (_, _) => { BuildColorRows(); OnKindMaybeChanged(); };
+        _editor.KindChanged += (_, _) => { BuildColorRows(); OnKindMaybeChanged(); };
         BuildFillRows();
 
         btnOk.Click += (_, _) => Apply();
@@ -1316,10 +1337,10 @@ public class IndicatorStyleForm : Form
     {
         _colorRows.Controls.Clear();
         var ops = ChartKit.ExpandForChart(_editor.Value);
-        for (int k = 0; k < ops.Count; k++)
+        for (int k = 0; k < ops.Count && k < MaxLines; k++)
         {
             int output = k;
-            var info = IndicatorCatalog.Get(ops[k].Kind);
+            var info = IndicatorCatalog.For(ops[k]);
             string name = ops[k].Output < info.Outputs.Length ? info.Outputs[ops[k].Output] : info.Name;
             var swatch = new Button
             {
@@ -1335,13 +1356,13 @@ public class IndicatorStyleForm : Form
             };
             var width = new NumericUpDown
             {
-                Minimum = 0.5m, Maximum = 8, Increment = 0.5m, DecimalPlaces = 1, Width = 60,
+                Minimum = 0.5m, Maximum = 8, Increment = 0.5m, DecimalPlaces = 1, Width = EditorUi.S(66),
                 Value = _widths[output], Margin = new Padding(6, 2, 2, 2)
             };
             width.ValueChanged += (_, _) => _widths[output] = width.Value;
             var opacity = new NumericUpDown
             {
-                Minimum = 0, Maximum = 100, Increment = 5, Width = 58,
+                Minimum = 0, Maximum = 100, Increment = 5, Width = EditorUi.S(66),
                 Value = _opacities[output], Margin = new Padding(6, 2, 2, 2)
             };
             opacity.ValueChanged += (_, _) => _opacities[output] = (int)opacity.Value;
@@ -1361,20 +1382,23 @@ public class IndicatorStyleForm : Form
         var ops = ChartKit.ExpandForChart(_editor.Value);
         return ops.Select(o =>
         {
-            var info = IndicatorCatalog.Get(o.Kind);
+            var info = IndicatorCatalog.For(o);
             return o.Output < info.Outputs.Length ? info.Outputs[o.Output] : info.Name;
         }).ToList();
     }
 
+    private static string KindKey(Operand o) => o.Kind == IndicatorKind.Pine ? "pine:" + o.Script : o.Kind.ToString();
+
     private void OnKindMaybeChanged()
     {
-        var kind = _editor.Value.Kind;
+        var op = _editor.Value;
+        string kind = KindKey(op);
         if (kind == _kind) return;
         _kind = kind;
         // yeni türün çizgileriyle uyuşmayan alanlar atılır; türün varsayılan alanı (Ichimoku bulutu) eklenir
         int n = ChartKit.ExpandForChart(_editor.Value).Count;
         _fills.RemoveAll(f => f.From >= n || f.To >= n);
-        if (_fills.Count == 0) _fills.AddRange(ChartIndicator.DefaultFills(kind));
+        if (_fills.Count == 0) _fills.AddRange(ChartIndicator.DefaultFills(op));
         BuildFillRows();
     }
 
@@ -1384,7 +1408,7 @@ public class IndicatorStyleForm : Form
         var f = new AreaFill { From = 0, To = names.Count > 1 ? names.Count - 1 : -1 };
         if (f.To < 0)
         {
-            var levels = MarketWatchSettings.GuideLevels(_editor.Value.Kind).ToList();
+            var levels = MarketWatchSettings.GuideLevels(_editor.Value).ToList();
             if (levels.Count > 0) f.Level = levels[0];
         }
         _fills.Add(f);
@@ -1414,14 +1438,14 @@ public class IndicatorStyleForm : Form
 
             var level = new NumericUpDown
             {
-                Minimum = -1_000_000_000, Maximum = 1_000_000_000, DecimalPlaces = 2, Width = 80,
+                Minimum = -1_000_000_000, Maximum = 1_000_000_000, DecimalPlaces = 2, Width = EditorUi.S(88),
                 Value = (decimal)Math.Clamp(f.Level, -1e9, 1e9), Visible = f.To < 0
             };
 
             var up = ColorSwatch(f.UpColor, "Üstteyken rengi", hex => f.UpColor = hex);
             var down = ColorSwatch(f.DownColor, "Alttayken rengi", hex => f.DownColor = hex);
 
-            var opacity = new NumericUpDown { Minimum = 0, Maximum = 100, Increment = 5, Width = 55, Value = Math.Clamp(f.Opacity, 0, 100) };
+            var opacity = new NumericUpDown { Minimum = 0, Maximum = 100, Increment = 5, Width = EditorUi.S(66), Value = Math.Clamp(f.Opacity, 0, 100) };
             var btnDel = MarketWatchForm.AutoButton("✕");
 
             cmbFrom.SelectedIndexChanged += (_, _) => f.From = cmbFrom.SelectedIndex;
@@ -1493,12 +1517,15 @@ public class IndicatorStyleForm : Form
     public static ChartIndicator CreateWithDefaults(Operand op, int index)
     {
         int n = ChartKit.ExpandForChart(op).Count;
+        var pine = op.Kind == IndicatorKind.Pine ? PineLibrary.Script(op.Script) : null;
         return new ChartIndicator
         {
             Op = op,
-            Fills = ChartIndicator.DefaultFills(op.Kind),
+            Fills = ChartIndicator.DefaultFills(op),
             Colors = Enumerable.Range(0, n).Select(k =>
             {
+                // Pine: script'te sabit renk verilmişse o renk
+                if (pine != null && k < pine.Plots.Count && pine.Plots[k].Color != null) return pine.Plots[k].Color!;
                 var c = ChartKit.DefaultColor(index * 3 + k).ToSDColor();
                 return $"#{c.R:X2}{c.G:X2}{c.B:X2}";
             }).ToList()
@@ -1507,7 +1534,7 @@ public class IndicatorStyleForm : Form
 
     public static ChartIndicator Copy(ChartIndicator x) => new()
     {
-        Op = Operand.Of(x.Op.Kind, x.Op.P1, x.Op.P2, x.Op.P3, x.Op.Output, x.Op.P4),
+        Op = x.Op.Clone(),
         Visible = x.Visible,
         Width = x.Width,
         Widths = x.Widths.ToList(),

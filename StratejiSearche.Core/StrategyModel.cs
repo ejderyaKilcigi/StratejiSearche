@@ -8,7 +8,9 @@ public enum IndicatorKind
     // Sona eklenir: kayıtlı stratejiler (JSON) ad ile saklandığı için sıra önemli değil ama değerler sabit kalsın
     Wma, Vwap, Supertrend, ParabolicSar, Ichimoku, Donchian, Adx, Cci, WilliamsR, Mfi, Obv, Roc,
     // Kıvanç Özbilgiç'in TradingView'de yayımladığı göstergeler (bir kısmı Anıl Özekşi'nin)
-    Ott, Tott, Sott, Most, PMax, AlphaTrend, TrendMagic, TillsonT3, MavilimW
+    Ott, Tott, Sott, Most, PMax, AlphaTrend, TrendMagic, TillsonT3, MavilimW,
+    // Kullanıcının Pine Script göstergesi (adı Operand.Script'te)
+    Pine
 }
 
 public enum Comparator { CrossesAbove, CrossesBelow, Above, Below, EqualTo }
@@ -112,7 +114,13 @@ public static class IndicatorCatalog
             new[] { "MavilimW" }),
     };
 
-    public static IndicatorInfo Get(IndicatorKind k) => All.First(x => x.Kind == k);
+    /// <summary>Pine Script göstergelerinin genel kaydı; gerçek parametre ve çıktılar için <see cref="For"/> kullanın.</summary>
+    private static readonly IndicatorInfo PineGeneric = new(IndicatorKind.Pine, "Pine Script göstergesi", None, new[] { "Çıktı" });
+
+    public static IndicatorInfo Get(IndicatorKind k) => k == IndicatorKind.Pine ? PineGeneric : All.First(x => x.Kind == k);
+
+    /// <summary>Operandın gösterge bilgisi: Pine göstergelerinde script'in girdileri ve çıktıları, diğerlerinde katalog kaydı.</summary>
+    public static IndicatorInfo For(Operand o) => o.Kind == IndicatorKind.Pine ? PineLibrary.InfoFor(o.Script) : Get(o.Kind);
 
     public static readonly (Comparator Op, string Text)[] Comparators =
     {
@@ -142,6 +150,10 @@ public class Operand
     /// </summary>
     public string? Timeframe { get; set; }
 
+    /// <summary>Pine Script göstergesinin adı (yalnızca <see cref="IndicatorKind.Pine"/> için).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Script { get; set; }
+
     public static Operand Price(int output = 0) => new() { Kind = IndicatorKind.Price, Output = output };
     public static Operand Const(double v) => new() { Kind = IndicatorKind.Constant, P1 = v };
 
@@ -149,10 +161,15 @@ public class Operand
         new() { Kind = k, P1 = p1, P2 = p2, P3 = p3, Output = output, P4 = p4 };
 
     /// <summary>Kataloğdaki varsayılan parametrelerle operand oluşturur.</summary>
-    public static Operand WithDefaults(IndicatorKind k)
+    public static Operand WithDefaults(IndicatorKind k) => WithDefaults(new Operand { Kind = k });
+
+    /// <summary>Pine göstergesi için varsayılan girdilerle operand.</summary>
+    public static Operand PineOf(string name, int output = 0) =>
+        WithDefaults(new Operand { Kind = IndicatorKind.Pine, Script = name, Output = output });
+
+    private static Operand WithDefaults(Operand o)
     {
-        var info = IndicatorCatalog.Get(k);
-        var o = new Operand { Kind = k };
+        var info = IndicatorCatalog.For(o);
         if (info.Params.Length > 0) o.P1 = info.Params[0].Default;
         if (info.Params.Length > 1) o.P2 = info.Params[1].Default;
         if (info.Params.Length > 2) o.P3 = info.Params[2].Default;
@@ -169,23 +186,27 @@ public class Operand
 
     public string Key() => string.Create(CultureInfo.InvariantCulture, $"{Kind}|{P1}|{P2}|{P3}|{Output}")
                            + (P4 != 0 ? string.Create(CultureInfo.InvariantCulture, $"|p4={P4}") : "")
-                           + (HasTimeframe ? "|" + Timeframe : "");
+                           + (HasTimeframe ? "|" + Timeframe : "")
+                           + (Kind == IndicatorKind.Pine ? "|pine=" + Script : "");
 
     public bool HasTimeframe => !string.IsNullOrWhiteSpace(Timeframe) && Kind != IndicatorKind.Constant;
 
     /// <summary>Zaman dilimi olmadan kopyası.</summary>
-    public Operand WithoutTimeframe() => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, P4 = P4, Output = Output };
+    public Operand WithoutTimeframe() => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, P4 = P4, Output = Output, Script = Script };
 
-    public Operand OnTimeframe(string? tf) => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, P4 = P4, Output = Output, Timeframe = tf };
+    public Operand OnTimeframe(string? tf) => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, P4 = P4, Output = Output, Timeframe = tf, Script = Script };
 
     /// <summary>Aynı gösterge ve parametreler, farklı çıktı (zaman dilimi korunur).</summary>
-    public Operand WithOutput(int output) => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, P4 = P4, Output = output, Timeframe = Timeframe };
+    public Operand WithOutput(int output) => new() { Kind = Kind, P1 = P1, P2 = P2, P3 = P3, P4 = P4, Output = output, Timeframe = Timeframe, Script = Script };
+
+    /// <summary>Tam kopya.</summary>
+    public Operand Clone() => WithOutput(Output);
 
     public string Describe() => HasTimeframe ? $"{DescribeBase()} [{MultiTimeframe.DisplayName(Timeframe!)}]" : DescribeBase();
 
     private string DescribeBase()
     {
-        var info = IndicatorCatalog.Get(Kind);
+        var info = IndicatorCatalog.For(this);
         var inv = CultureInfo.InvariantCulture;
 
         if (Kind == IndicatorKind.Constant) return P1.ToString("0.####", inv);
@@ -195,13 +216,15 @@ public class Operand
         if (Kind == IndicatorKind.Volume) return "Hacim";
 
         string args = ArgsText();
+        if (Kind == IndicatorKind.Pine && args.Length == 0)
+            return info.Outputs.Length > 1 ? $"{info.Name} {output}" : info.Name;
         return info.Outputs.Length > 1 ? $"{info.Name}({args}) {output}" : $"{info.Name}({args})";
     }
 
     /// <summary>Parametrelerin kısa yazımı, ör. "2,1.4,VAR".</summary>
     public string ArgsText()
     {
-        var info = IndicatorCatalog.Get(Kind);
+        var info = IndicatorCatalog.For(this);
         var inv = CultureInfo.InvariantCulture;
         return string.Join(",", Enumerable.Range(0, info.Params.Length).Select(i =>
             info.Params[i].Choices != null ? info.Params[i].Format(GetParam(i), inv) : GetParam(i).ToString("0.####", inv)));
