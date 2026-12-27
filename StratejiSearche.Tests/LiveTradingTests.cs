@@ -160,6 +160,35 @@ public class LiveTradingTests
         Assert.Equal(3, fake.Orders);
     }
 
+    [Fact]
+    public async Task Guard_refuses_order_that_exceeds_total_of_all_deals_but_allows_closing()
+    {
+        decimal others = 80m;
+        var fake = new FakeLive();
+        var g = new GuardedLiveApi(fake, new LiveLimits(100, 3, 10, MaxTotalUsdt: 120), othersNotional: () => others);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => g.PlaceMarketOrderAsync("BTCUSDT", true, 0.6m, false, "a", default));   // 60 + 80 > 120
+        Assert.Equal(0, fake.Orders);
+        others = 50m;
+        await g.PlaceMarketOrderAsync("BTCUSDT", true, 0.6m, false, "b", default);
+        others = 500m;
+        await g.PlaceMarketOrderAsync("BTCUSDT", false, 0.6m, true, "c", default);   // kapatma serbest
+        Assert.Equal(2, fake.Orders);
+    }
+
+    [Fact]
+    public async Task Drained_executor_takes_no_new_orders_but_position_is_readable()
+    {
+        var fake = new FakeLive();
+        var ex = new TestnetExecutor(fake, "BTCUSDT", 50m, 1);
+        await ex.StartAsync(default);
+        ex.OnTarget(1, 100m, 100m);
+        await ex.DrainAsync();
+        ex.OnTarget(0, 100m, 100m);
+        Assert.Equal(0.5m, (await ex.GetPositionAsync(default)).Amount);
+        Assert.Equal(1, fake.Orders);
+        await ex.DisposeAsync();
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public readonly List<(HttpRequestMessage Req, string Body)> Requests = new();

@@ -22,6 +22,8 @@ public class LiveOptions
     public decimal MarginUsdt { get; set; } = 20m;
     /// <summary>Tek pozisyonun en büyük değeri (USDT). Bunu aşan emir gönderilmez.</summary>
     public decimal MaxPositionUsdt { get; set; } = 100m;
+    /// <summary>Aynı anda çalışan bütün canlı işlemlerin toplam pozisyon değeri (USDT). Ayarlanmamışsa tek pozisyon sınırına eşittir.</summary>
+    public decimal MaxTotalUsdt { get; set; } = 100m;
     public int MaxLeverage { get; set; } = 3;
     public int MaxOrdersPerDay { get; set; } = 20;
 
@@ -35,7 +37,13 @@ public class LiveOptions
         ? !string.IsNullOrWhiteSpace(BinanceKey) && !string.IsNullOrWhiteSpace(BinanceSecret)
         : !string.IsNullOrWhiteSpace(OkxKey) && !string.IsNullOrWhiteSpace(OkxSecret) && !string.IsNullOrWhiteSpace(OkxPassphrase);
 
-    public LiveLimits Limits => new(MaxPositionUsdt, MaxLeverage, MaxOrdersPerDay);
+    public LiveLimits Limits => new(MaxPositionUsdt, MaxLeverage, MaxOrdersPerDay, MaxTotalUsdt);
+
+    /// <summary>Hesap kimliği: aynı hesapta bir coin'i yalnızca bir işlem yönetebilir.</summary>
+    public string AccountId => $"{Exchange}:{Market}:{(IsRealMoney ? "real" : "demo")}";
+
+    public string ShortName => (Exchange == LiveExchange.Binance ? "Binance" : "OKX") + (Market == LiveMarket.Futures ? " Vadeli" : " Spot") +
+                               (IsRealMoney ? "" : " (demo)");
 
     public string Describe() => (Exchange == LiveExchange.Binance ? "Binance" : "OKX") + " " +
                                 (Market == LiveMarket.Futures ? "Vadeli (USDT sürekli)" : "Spot") +
@@ -46,8 +54,18 @@ public class LiveOptions
 
     public string HeldKey(string symbol) => $"{Exchange}:{(OkxDemo && Exchange == LiveExchange.Okx ? "demo" : "real")}:{symbol}";
 
-    /// <summary>Ayarlara göre istemciyi kurar (güvenlik katmanı dahil).</summary>
-    public GuardedLiveApi CreateClient(string symbol)
+    /// <summary>Spotta programın bu hesapta aldığı ve henüz satmadığı coin'ler.</summary>
+    public IEnumerable<string> HeldSymbols()
+    {
+        string prefix = HeldKey("");
+        return SpotHeld.Where(kv => kv.Key.StartsWith(prefix) && kv.Value is { Length: > 0 } v && v[0] > 0).Select(kv => kv.Key[prefix.Length..]);
+    }
+
+    /// <summary>
+    /// Ayarlara göre istemciyi kurar (güvenlik katmanı dahil). Spotta alınan / satılan miktar her emirden sonra kaydedilir.
+    /// othersNotional: diğer canlı işlemlerin toplam pozisyon değeri (toplam sınır için).
+    /// </summary>
+    public GuardedLiveApi CreateClient(string symbol, Func<decimal>? othersNotional = null, Action<string>? heldSaveFailed = null)
     {
         SpotHeld.TryGetValue(HeldKey(symbol), out var held);
         decimal h = held?.Length > 0 ? held[0] : 0, e = held?.Length > 1 ? held[1] : 0;
@@ -57,7 +75,16 @@ public class LiveOptions
             (LiveExchange.Binance, LiveMarket.Spot) => new BinanceSpotClient(BinanceKey, BinanceSecret, h, e),
             _ => new OkxClient(OkxKey, OkxSecret, OkxPassphrase, Market, OkxDemo, h, e)
         };
-        return new GuardedLiveApi(api, Limits, counter: LiveOrderCounterStore.Instance);
+        if (Market == LiveMarket.Spot && api is ISpotHoldingTracker tracker)
+        {
+            string key = HeldKey(symbol);
+            tracker.HeldChanged += (amount, entry) =>
+            {
+                try { LiveSettingsStore.SaveSpotHeld(key, amount, entry); }
+                catch (Exception err) { heldSaveFailed?.Invoke("Spot miktarı kaydedilemedi: " + err.Message); }
+            };
+        }
+        return new GuardedLiveApi(api, Limits, counter: LiveOrderCounterStore.Instance, othersNotional: othersNotional);
     }
 }
 
@@ -85,6 +112,7 @@ public static class LiveSettingsStore
         public string EncOkxPassphrase { get; set; } = "";
         public decimal MarginUsdt { get; set; } = 20m;
         public decimal MaxPositionUsdt { get; set; } = 100m;
+        public decimal MaxTotalUsdt { get; set; }
         public int MaxLeverage { get; set; } = 3;
         public int MaxOrdersPerDay { get; set; } = 20;
         public bool LiveEnabled { get; set; }
@@ -115,6 +143,7 @@ public static class LiveSettingsStore
                 OkxKey = Unprotect(s.EncOkxKey), OkxSecret = Unprotect(s.EncOkxSecret), OkxPassphrase = Unprotect(s.EncOkxPassphrase),
                 MarginUsdt = s.MarginUsdt > 0 ? s.MarginUsdt : 20m,
                 MaxPositionUsdt = s.MaxPositionUsdt > 0 ? s.MaxPositionUsdt : 100m,
+                MaxTotalUsdt = s.MaxTotalUsdt > 0 ? s.MaxTotalUsdt : s.MaxPositionUsdt > 0 ? s.MaxPositionUsdt : 100m,
                 MaxLeverage = Math.Clamp(s.MaxLeverage, 1, 125),
                 MaxOrdersPerDay = Math.Max(1, s.MaxOrdersPerDay),
                 LiveEnabled = s.LiveEnabled,
@@ -134,7 +163,7 @@ public static class LiveSettingsStore
             Exchange = o.Exchange, Market = o.Market, OkxDemo = o.OkxDemo,
             EncBinanceKey = Protect(o.BinanceKey), EncBinanceSecret = Protect(o.BinanceSecret),
             EncOkxKey = Protect(o.OkxKey), EncOkxSecret = Protect(o.OkxSecret), EncOkxPassphrase = Protect(o.OkxPassphrase),
-            MarginUsdt = o.MarginUsdt, MaxPositionUsdt = o.MaxPositionUsdt, MaxLeverage = o.MaxLeverage,
+            MarginUsdt = o.MarginUsdt, MaxPositionUsdt = o.MaxPositionUsdt, MaxTotalUsdt = o.MaxTotalUsdt, MaxLeverage = o.MaxLeverage,
             MaxOrdersPerDay = o.MaxOrdersPerDay, LiveEnabled = o.LiveEnabled, SpotHeld = o.SpotHeld
         };
         lock (FileLock)
@@ -146,10 +175,23 @@ public static class LiveSettingsStore
     /// <summary>Spotta programın tuttuğu miktarı kaydeder (diğer ayarlara dokunmadan).</summary>
     public static void SaveSpotHeld(string key, decimal held, decimal entry)
     {
-        var o = Load();
-        if (held > 0) o.SpotHeld[key] = new[] { held, entry };
-        else o.SpotHeld.Remove(key);
-        Save(o);
+        lock (FileLock)   // birden fazla işlem aynı anda yazarsa biri diğerinin miktarını silmesin
+        {
+            var o = Load();
+            if (held > 0) o.SpotHeld[key] = new[] { held, entry };
+            else o.SpotHeld.Remove(key);
+            Save(o);
+        }
+    }
+
+    /// <summary>Ayar penceresinden kaydeder: pencere açıkken çalışan işlemlerin değiştirdiği spot miktarlarını korur.</summary>
+    public static void SaveSettings(LiveOptions o)
+    {
+        lock (FileLock)
+        {
+            o.SpotHeld = Load().SpotHeld;
+            Save(o);
+        }
     }
 }
 
@@ -221,6 +263,7 @@ public class LiveSettingsForm : Form
     private readonly CheckBox _show = new() { Text = "Göster", AutoSize = true };
     private readonly NumericUpDown _margin = new() { Minimum = 1, Maximum = 1_000_000, DecimalPlaces = 2, Increment = 5, Width = 110, ThousandsSeparator = true };
     private readonly NumericUpDown _maxPos = new() { Minimum = 5, Maximum = 10_000_000, DecimalPlaces = 2, Increment = 50, Width = 110, ThousandsSeparator = true };
+    private readonly NumericUpDown _maxTotal = new() { Minimum = 5, Maximum = 100_000_000, DecimalPlaces = 2, Increment = 50, Width = 110, ThousandsSeparator = true };
     private readonly NumericUpDown _maxLev = new() { Minimum = 1, Maximum = 125, Width = 70 };
     private readonly NumericUpDown _maxOrders = new() { Minimum = 1, Maximum = 10_000, Width = 70 };
     private readonly CheckBox _enabled = new() { Text = "Gerçek hesaba emir göndermeye izin ver", AutoSize = true, ForeColor = Theme.Negative };
@@ -277,6 +320,7 @@ public class LiveSettingsForm : Form
         Row(L(""), _show);
         Row(L("İşlem başına teminat (USDT):"), _margin);
         Row(L("En büyük pozisyon değeri (USDT):"), _maxPos);
+        Row(L("Bütün işlemlerin toplam sınırı (USDT):"), _maxTotal);
         Row(L("En büyük kaldıraç:"), _maxLev);
         Row(L("Günlük en fazla açılış emri:"), _maxOrders);
         Row(L(""), _enabled);
@@ -284,7 +328,7 @@ public class LiveSettingsForm : Form
         var limitsInfo = new Label
         {
             AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = Theme.Muted,
-            Text = "Sınırlar: pozisyon değeri (teminat × kaldıraç) en büyük pozisyon değerine kırpılır; stratejinin kaldıracı sınırı aşarsa oturum başlamaz; " +
+            Text = "Sınırlar: pozisyon değeri (teminat × kaldıraç) en büyük pozisyon değerine kırpılır; aynı anda çalışan canlı işlemlerin toplamı toplam sınırı aşarsa yeni işlem başlamaz; stratejinin kaldıracı sınırı aşarsa oturum başlamaz; " +
                    "günlük emir sınırı dolunca yeni pozisyon açılmaz (kapatma emirleri her zaman gönderilir). " +
                    "Spotta yalnızca long işlem yapılır, short sinyali pozisyonu kapatır; program yalnızca kendi aldığı miktarı satar."
         };
@@ -309,6 +353,7 @@ public class LiveSettingsForm : Form
         _okxDemo.Checked = _o.OkxDemo;
         _margin.Value = Math.Clamp(_o.MarginUsdt, _margin.Minimum, _margin.Maximum);
         _maxPos.Value = Math.Clamp(_o.MaxPositionUsdt, _maxPos.Minimum, _maxPos.Maximum);
+        _maxTotal.Value = Math.Clamp(_o.MaxTotalUsdt, _maxTotal.Minimum, _maxTotal.Maximum);
         _maxLev.Value = Math.Clamp(_o.MaxLeverage, 1, 125);
         _maxOrders.Value = Math.Clamp(_o.MaxOrdersPerDay, 1, 10_000);
         _enabled.Checked = _o.LiveEnabled;
@@ -328,7 +373,7 @@ public class LiveSettingsForm : Form
                 _loading = true; _enabled.Checked = false; _loading = false;
             }
         };
-        btnOk.Click += (_, _) => { StoreKeys(); LiveSettingsStore.Save(Current()); };
+        btnOk.Click += (_, _) => { StoreKeys(); LiveSettingsStore.SaveSettings(Current()); };
         btnTest.Click += async (_, _) => { StoreKeys(); await TestAsync(btnTest); };
         Theme.Attach(this);
     }
@@ -361,6 +406,7 @@ public class LiveSettingsForm : Form
         _o.OkxDemo = _okxDemo.Checked;
         _o.MarginUsdt = _margin.Value;
         _o.MaxPositionUsdt = _maxPos.Value;
+        _o.MaxTotalUsdt = _maxTotal.Value;
         _o.MaxLeverage = (int)_maxLev.Value;
         _o.MaxOrdersPerDay = (int)_maxOrders.Value;
         _o.LiveEnabled = _enabled.Checked;

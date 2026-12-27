@@ -4,7 +4,7 @@ using static StratejiSearche.ChartKit;
 namespace StratejiSearche;
 
 /// <summary>
-/// Paper Trading sekmesinin ortasındaki canlı grafik: mumlar (son mum devam ediyor), stratejinin göstergeleri,
+/// Paper / Canlı sekmesinde seçili işlemin canlı grafiği: mumlar (son mum devam ediyor), stratejinin göstergeleri,
 /// sanal işlem işaretleri ve açık pozisyonun giriş / stop / hedef / likidasyon çizgileri.
 /// Her veri güncellemesinde (yaklaşık 10 sn) yeniden çizilir.
 /// </summary>
@@ -37,20 +37,13 @@ public partial class Form1
         bar.Controls.Add(chkPaperMarks);
         bar.Controls.Add(new Label { Text = "Gösterilen mum:", AutoSize = true, Margin = new Padding(12, 6, 3, 0) });
         bar.Controls.Add(numPaperView);
-        bar.Controls.Add(new Label
-        {
-            Text = "Son mum henüz kapanmadı: o mumdaki gösterge değerleri kapanışa kadar değişebilir. Kararlar sadece kapanmış mumlarla verilir.",
-            AutoSize = true,
-            ForeColor = Theme.Muted,
-            Margin = new Padding(12, 6, 3, 0)
-        });
+        new ToolTip().SetToolTip(chkPaperInd, "Son mum henüz kapanmadı: o mumdaki gösterge değerleri kapanışa kadar değişebilir. Kararlar sadece kapanmış mumlarla verilir.");
 
         _paperChartLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1 };
         _paperChartLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _paperChartLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         plotPaper = new ScottPlot.WinForms.FormsPlot { Dock = DockStyle.Fill, Margin = Padding.Empty };
         _paperChartLayout.Controls.Add(plotPaper, 0, 0);
-        plotPaper.Plot.Title("Paper trading başlatılınca canlı grafik burada görünür");
 
         host.Controls.Add(_paperChartLayout);
         host.Controls.Add(bar);
@@ -65,22 +58,34 @@ public partial class Form1
         return host;
     }
 
-    /// <summary>Mevcut oturumun verisiyle grafiği baştan çizer. Kullanıcı kaydırdıysa (canlı takip kapalı) görünümü korur.</summary>
+    /// <summary>Seçili işlem yokken boş grafik.</summary>
+    private void ClearPaperChart()
+    {
+        _paperSyncTimer.Stop();
+        EnsurePaperSubPlots(0);
+        plotPaper.Plot.Clear();
+        plotPaper.Plot.HideLegend();
+        plotPaper.Plot.Title("İşlem başlatılınca canlı grafik burada görünür");
+        plotPaper.Refresh();
+    }
+
+    /// <summary>Seçili işlemin verisiyle grafiği baştan çizer. Kullanıcı kaydırdıysa (canlı takip kapalı) görünümü korur.</summary>
     private void RedrawPaperChart(bool forceView = false)
     {
-        if (_paper == null || plotPaper == null) return;
+        if (_sel == null || plotPaper == null) return;
+        var session = _sel.Session;
 
         int view = (int)numPaperView.Value;
-        var (closed, live) = _paper.GetChartCandles(view + PaperIndicatorWarmup);
+        var (closed, live) = session.GetChartCandles(view + PaperIndicatorWarmup);
         var candles = new List<Candle>(closed);
         if (live != null) candles.Add(live);
         if (candles.Count == 0) return;
 
-        var (span, _) = Intervals[_paper.Interval];
+        var (span, _) = Intervals[session.Interval];
         var xs = candles.Select(c => c.OpenTime.ToOADate()).ToArray();
-        var st = _paper.GetStatus();
-        var trades = _paper.Trades;
-        var def = _paperDef;
+        var st = session.GetStatus();
+        var trades = session.Trades;
+        var def = _sel.Def;
 
         // Önceki görünüm (kullanıcı kaydırdıysa korunur)
         double? keepL = null, keepR = null;
@@ -90,7 +95,7 @@ public partial class Form1
             keepL = lim.Left; keepR = lim.Right;
         }
 
-        var panels = chkPaperInd.Checked && def != null ? BuildPanels(def, candles, xs) : new List<ChartPanel>();
+        var panels = chkPaperInd.Checked ? BuildPanels(def, candles, xs) : new List<ChartPanel>();
         var overlay = panels.FirstOrDefault(p => p.Key == "price");
         var subs = panels.Where(p => p.Key != "price").ToList();
 
@@ -117,7 +122,7 @@ public partial class Form1
         var levels = new List<double>();
         if (st.Direction != 0)
         {
-            var entryTime = _paper.OpenEntryTime ?? st.LastClosedBar;
+            var entryTime = session.OpenEntryTime ?? st.LastClosedBar;
             double xe = entryTime.ToOADate();
             double xEnd = xs[^1] + span.TotalDays;
             AddLevel(pp, st.EntryPrice, xe, xEnd, st.Direction == 1 ? LongColor : ShortColor, false,
@@ -133,7 +138,7 @@ public partial class Form1
 
         pp.Axes.DateTimeTicksBottom();
         pp.YLabel("Fiyat");
-        pp.Title($"{_paper.Symbol} {_paper.Interval}  |  son fiyat {st.LastPrice:0.####}  |  {PaperTradingSession.DirText(st.Direction)}");
+        pp.Title($"{session.Symbol} {session.Interval}  |  son fiyat {st.LastPrice:0.####}  |  {PaperTradingSession.DirText(st.Direction)}");
         LockLeftAxis(pp);
         pp.ShowLegend();
 

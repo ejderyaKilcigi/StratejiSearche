@@ -241,7 +241,7 @@ public class BinanceFuturesClient : ILiveExchangeApi, IDisposable
             {
                 try { await CancelAllAlgoOrdersAsync(sym, ct).ConfigureAwait(false); } catch (BinanceApiException) { }
                 try { using var _ = await SendAsync(HttpMethod.Delete, "/fapi/v1/allOpenOrders", new() { new("symbol", sym) }, true, ct).ConfigureAwait(false); } catch (BinanceApiException) { }
-                var r = await PlaceMarketOrderAsync(sym, buy: amt < 0, Math.Abs(amt), reduceOnly: true, $"ssx{DateTime.UtcNow:yyMMddHHmmss}{report.Count}", ct).ConfigureAwait(false);
+                var r = await PlaceMarketOrderAsync(sym, buy: amt < 0, Math.Abs(amt), reduceOnly: true, ClientOrderIds.Next("x"), ct).ConfigureAwait(false);
                 report.Add($"{sym}: {Inv(amt)} kapatıldı (emir #{r.OrderId}, {r.Status})");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -411,7 +411,6 @@ public sealed class TestnetExecutor : IAsyncDisposable
     private readonly List<TestnetFill> _fills = new();
     private readonly object _lock = new();
     private int _requested;   // oturum düz başlar: yalnızca paper yönü değişince emir gönderilir
-    private int _seq;
     private int _checkQueued;
     /// <summary>Programın bildiği borsa pozisyonu yönü (borsadaki stop/hedefin tetiklendiğini anlamak için).</summary>
     private int _knownDirection;
@@ -685,7 +684,7 @@ public sealed class TestnetExecutor : IAsyncDisposable
         if (notes.Count > 0) Raise(PaperEventKind.Info, "Borsaya koruma emri kondu: " + string.Join(", ", notes) + " (program kapalıyken de geçerli).");
     }
 
-    private string NextId(string kind) => $"ss{kind}{DateTime.UtcNow:yyMMddHHmmss}{Interlocked.Increment(ref _seq)}";
+    private static string NextId(string kind) => ClientOrderIds.Next(kind);
 
     private void AddFill(TestnetFill f)
     {
@@ -696,8 +695,8 @@ public sealed class TestnetExecutor : IAsyncDisposable
     public Task<TestnetPosition> GetPositionAsync(CancellationToken ct) => _api.GetPositionAsync(Symbol, ct);
     public Task<TestnetBalance> GetBalanceAsync(CancellationToken ct) => _api.GetBalanceAsync(ct);
 
-    /// <summary>Kuyruktaki emirlerin bitmesini (en fazla 15 sn) bekler ve durur. Borsadaki koruma emirleri yerinde kalır.</summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>Yeni emir kabul etmez, kuyruktaki emirlerin bitmesini (en fazla 15 sn) bekler. Bağlantı açık kalır, pozisyon okunabilir.</summary>
+    public async Task DrainAsync()
     {
         _queue.Writer.TryComplete();
         if (_worker != null)
@@ -705,6 +704,12 @@ public sealed class TestnetExecutor : IAsyncDisposable
             var done = await Task.WhenAny(_worker, Task.Delay(TimeSpan.FromSeconds(15))).ConfigureAwait(false);
             if (done != _worker) _cts.Cancel();
         }
+    }
+
+    /// <summary>Kuyruktaki emirlerin bitmesini (en fazla 15 sn) bekler ve durur. Borsadaki koruma emirleri yerinde kalır.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        await DrainAsync().ConfigureAwait(false);
         _cts.Cancel();
         _cts.Dispose();
         (_api as IDisposable)?.Dispose();

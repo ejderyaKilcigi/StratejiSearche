@@ -257,8 +257,8 @@ internal sealed class LiveBanner : Panel
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Tag = Theme.KeepColorTag;
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Tag = Theme.KeepColorTag, Padding = new Padding(4, 0, 4, 0) };
+        flow.Controls.Add(_btn);    // düğme önde: uzun yazı onu pencerenin dışına itemez
         flow.Controls.Add(_text);
-        flow.Controls.Add(_btn);
         Controls.Add(flow);
         new ToolTip().SetToolTip(_btn, "Canlı emirleri durdurur ve borsadaki pozisyonları market emriyle kapatır (onay sorulur).");
         _btn.Click += async (_, _) => await Form1.EmergencyCloseFromAnywhereAsync(FindForm());

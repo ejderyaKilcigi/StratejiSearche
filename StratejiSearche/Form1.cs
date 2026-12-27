@@ -210,7 +210,7 @@ public partial class Form1 : Form
             {
                 string name = (FindTabText(g) ?? "tablo").ToLowerInvariant().Replace(' ', '-');
                 GridTools.AddMenu(g, name);
-                if (g == gridPaperTrades || g == gridBrTrades || g == gridDcaDeals) GridTools.EnableSort(g);
+                if (g == gridPaperTrades || g == gridDeals || g == gridBrTrades || g == gridDcaDeals) GridTools.EnableSort(g);
             }
             EnhanceGrids(c);
         }

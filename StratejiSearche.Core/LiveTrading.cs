@@ -65,8 +65,8 @@ public static class LiveSymbols
     public static string QuoteAsset(string symbol) => symbol.Trim().ToUpperInvariant()[BaseAsset(symbol).Length..];
 }
 
-/// <summary>Gerçek hesap güvenlik sınırları.</summary>
-public record LiveLimits(decimal MaxPositionUsdt, int MaxLeverage, int MaxOrdersPerDay);
+/// <summary>Gerçek hesap güvenlik sınırları. MaxTotalUsdt: aynı anda çalışan bütün işlemlerin toplam pozisyon değeri (0 = sınır yok).</summary>
+public record LiveLimits(decimal MaxPositionUsdt, int MaxLeverage, int MaxOrdersPerDay, decimal MaxTotalUsdt = 0);
 
 /// <summary>Acil durdurma anahtarı: devredeyken hiçbir pozisyon açan emir gönderilmez (kapatma emirleri serbest).</summary>
 public static class LiveKillSwitch
@@ -117,9 +117,11 @@ public sealed class GuardedLiveApi : ILiveExchangeApi, IDisposable
     private readonly LiveLimits _limits;
     private readonly Func<DateTime> _now;
     private readonly ILiveOrderCounter _counter;
+    private readonly Func<decimal>? _othersNotional;
     private static readonly object CounterLock = new();
 
-    public GuardedLiveApi(ILiveExchangeApi inner, LiveLimits limits, Func<DateTime>? now = null, ILiveOrderCounter? counter = null)
+    public GuardedLiveApi(ILiveExchangeApi inner, LiveLimits limits, Func<DateTime>? now = null, ILiveOrderCounter? counter = null,
+        Func<decimal>? othersNotional = null)
     {
         if (limits.MaxPositionUsdt <= 0) throw new ArgumentOutOfRangeException(nameof(limits), "En büyük pozisyon değeri sıfırdan büyük olmalı.");
         if (limits.MaxLeverage < 1) throw new ArgumentOutOfRangeException(nameof(limits), "En büyük kaldıraç en az 1 olmalı.");
@@ -128,6 +130,7 @@ public sealed class GuardedLiveApi : ILiveExchangeApi, IDisposable
         _limits = limits;
         _now = now ?? (() => DateTime.UtcNow);
         _counter = counter ?? new InMemoryLiveOrderCounter();
+        _othersNotional = othersNotional;
     }
 
     public ILiveExchangeApi Inner => _inner;
@@ -166,6 +169,10 @@ public sealed class GuardedLiveApi : ILiveExchangeApi, IDisposable
             if (after > _limits.MaxPositionUsdt * 1.02m)   // fiyat oynaması için %2 pay
                 throw new InvalidOperationException(
                     $"Güvenlik: emirden sonra pozisyon ≈ {after:N2} USDT olur, sınır {_limits.MaxPositionUsdt:N2} USDT. Emir gönderilmedi.");
+            decimal others = _othersNotional?.Invoke() ?? 0;
+            if (_limits.MaxTotalUsdt > 0 && after + others > _limits.MaxTotalUsdt * 1.02m)
+                throw new InvalidOperationException(
+                    $"Güvenlik: bütün canlı işlemlerin toplamı ≈ {after + others:N2} USDT olur, sınır {_limits.MaxTotalUsdt:N2} USDT. Emir gönderilmedi.");
         }
         lock (CounterLock)
         {
@@ -347,7 +354,7 @@ public sealed class BinanceSpotClient : ILiveExchangeApi, ISpotHoldingTracker, I
     {
         var pos = await GetPositionAsync(symbol, ct).ConfigureAwait(false);
         if (pos.Amount <= 0) return new() { $"{symbol}: programın tuttuğu satılabilir miktar yok." };
-        var r = await PlaceMarketOrderAsync(symbol, buy: false, pos.Amount, reduceOnly: true, $"ssx{DateTime.UtcNow:yyMMddHHmmss}", ct).ConfigureAwait(false);
+        var r = await PlaceMarketOrderAsync(symbol, buy: false, pos.Amount, reduceOnly: true, ClientOrderIds.Next("x"), ct).ConfigureAwait(false);
         return new() { $"{symbol}: {r.ExecutedQty.ToString(CultureInfo.InvariantCulture)} satıldı (emir #{r.OrderId}, {r.Status})" };
     }
 }
@@ -709,7 +716,7 @@ public sealed class OkxClient : ILiveExchangeApi, ISpotHoldingTracker, IDisposab
     {
         var pos = await GetPositionAsync(symbol, ct).ConfigureAwait(false);
         if (pos.Amount <= 0) return new() { $"{symbol}: programın tuttuğu satılabilir miktar yok." };
-        var r = await PlaceMarketOrderAsync(symbol, buy: false, pos.Amount, reduceOnly: true, $"ssx{DateTime.UtcNow:yyMMddHHmmss}", ct).ConfigureAwait(false);
+        var r = await PlaceMarketOrderAsync(symbol, buy: false, pos.Amount, reduceOnly: true, ClientOrderIds.Next("x"), ct).ConfigureAwait(false);
         return new() { $"{symbol}: {r.ExecutedQty.ToString(CultureInfo.InvariantCulture)} satıldı (emir #{r.OrderId}, {r.Status})" };
     }
 }
