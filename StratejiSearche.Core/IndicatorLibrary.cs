@@ -207,6 +207,28 @@ public static partial class IndicatorLibrary
             case IndicatorKind.MavilimW:
                 return ComputeKivanc(o, c);
 
+            case IndicatorKind.Hma:
+            case IndicatorKind.Dema:
+            case IndicatorKind.Tema:
+            case IndicatorKind.Vwma:
+            case IndicatorKind.Kama:
+            case IndicatorKind.Alma:
+            case IndicatorKind.Keltner:
+            case IndicatorKind.Chandelier:
+            case IndicatorKind.Alligator:
+            case IndicatorKind.PivotPoints:
+            case IndicatorKind.StochRsi:
+            case IndicatorKind.Awesome:
+            case IndicatorKind.Aroon:
+            case IndicatorKind.Cmf:
+            case IndicatorKind.Trix:
+            case IndicatorKind.Tsi:
+            case IndicatorKind.UltimateOsc:
+            case IndicatorKind.WaveTrend:
+            case IndicatorKind.SqueezeMomentum:
+            case IndicatorKind.Vortex:
+                return ComputePopular(o, c);
+
             case IndicatorKind.Pine:
                 return PineLibrary.Compute(o, c);
         }

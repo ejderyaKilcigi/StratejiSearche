@@ -10,7 +10,10 @@ public enum IndicatorKind
     // Kıvanç Özbilgiç'in TradingView'de yayımladığı göstergeler (bir kısmı Anıl Özekşi'nin)
     Ott, Tott, Sott, Most, PMax, AlphaTrend, TrendMagic, TillsonT3, MavilimW,
     // Kullanıcının Pine Script göstergesi (adı Operand.Script'te)
-    Pine
+    Pine,
+    // TradingView'de yaygın kullanılan ek göstergeler (PopularIndicators.cs)
+    Hma, Dema, Tema, Vwma, Kama, Alma, Keltner, Chandelier, Alligator, PivotPoints,
+    StochRsi, Awesome, Aroon, Cmf, Trix, Tsi, UltimateOsc, WaveTrend, SqueezeMomentum, Vortex
 }
 
 public enum Comparator { CrossesAbove, CrossesBelow, Above, Below, EqualTo }
@@ -71,6 +74,29 @@ public static class IndicatorCatalog
             new[] { "Tenkan-sen", "Kijun-sen", "Senkou Span A", "Senkou Span B" }),
         new(IndicatorKind.Donchian, "Donchian (önceki N mum)", new[] { new ParamInfo("Periyot", 20, 1, 1000) },
             new[] { "Üst", "Orta", "Alt" }),
+        new(IndicatorKind.Hma, "HMA (Hull)", new[] { new ParamInfo("Periyot", 9, 1, 1000) }, new[] { "HMA" }),
+        new(IndicatorKind.Dema, "DEMA (çift EMA)", new[] { new ParamInfo("Periyot", 20, 1, 1000) }, new[] { "DEMA" }),
+        new(IndicatorKind.Tema, "TEMA (üçlü EMA)", new[] { new ParamInfo("Periyot", 20, 1, 1000) }, new[] { "TEMA" }),
+        new(IndicatorKind.Vwma, "VWMA (hacim ağırlıklı)", new[] { new ParamInfo("Periyot", 20, 1, 1000) }, new[] { "VWMA" }),
+        new(IndicatorKind.Kama, "KAMA (Kaufman)",
+            new[] { new ParamInfo("Periyot", 10, 1, 500), new ParamInfo("Hızlı", 2, 1, 200), new ParamInfo("Yavaş", 30, 1, 500) },
+            new[] { "KAMA" }),
+        new(IndicatorKind.Alma, "ALMA (Arnaud Legoux)",
+            new[] { new ParamInfo("Periyot", 9, 1, 500), new ParamInfo("Kayma", 0.85, 0, 1, false, 0.05), new ParamInfo("Sigma", 6, 0.1, 50, false, 0.5) },
+            new[] { "ALMA" }),
+        new(IndicatorKind.Keltner, "Keltner Kanalı",
+            new[] { new ParamInfo("EMA periyot", 20, 1, 500), new ParamInfo("ATR çarpanı", 2, 0.1, 20, false, 0.1), new ParamInfo("ATR periyot", 10, 1, 500) },
+            new[] { "Üst kanal", "Orta (EMA)", "Alt kanal" }),
+        new(IndicatorKind.Chandelier, "Chandelier Exit",
+            new[] { new ParamInfo("Periyot", 22, 1, 500), new ParamInfo("ATR çarpanı", 3, 0.1, 20, false, 0.1),
+                    new ParamInfo("Tepe / dip", 0, 0, 1, true, 1, new[] { "Kapanış", "Yüksek-düşük" }) },
+            new[] { "Stop çizgisi", "Yön (1 = yükseliş, -1 = düşüş)" }),
+        new(IndicatorKind.Alligator, "Alligator (Williams)",
+            new[] { new ParamInfo("Çene periyot", 13, 1, 500), new ParamInfo("Dişler periyot", 8, 1, 500), new ParamInfo("Dudaklar periyot", 5, 1, 500) },
+            new[] { "Çene", "Dişler", "Dudaklar" }),
+        new(IndicatorKind.PivotPoints, "Pivot Noktaları",
+            new[] { new ParamInfo("Dönem", 0, 0, 2, true, 1, new[] { "Günlük", "Haftalık", "Aylık" }) },
+            new[] { "Pivot (P)", "Direnç 1 (R1)", "Destek 1 (S1)", "Direnç 2 (R2)", "Destek 2 (S2)" }),
 
         // ---- osilatörler (alt panel)
         new(IndicatorKind.Adx, "ADX / DMI", new[] { new ParamInfo("Periyot", 14, 2, 200) }, new[] { "ADX", "+DI", "-DI" }),
@@ -79,6 +105,30 @@ public static class IndicatorCatalog
         new(IndicatorKind.Mfi, "MFI", new[] { new ParamInfo("Periyot", 14, 2, 500) }, new[] { "MFI" }),
         new(IndicatorKind.Obv, "OBV", None, new[] { "OBV" }),
         new(IndicatorKind.Roc, "ROC (% değişim)", new[] { new ParamInfo("Periyot", 12, 1, 1000) }, new[] { "ROC" }),
+        new(IndicatorKind.StochRsi, "Stochastic RSI",
+            new[] { new ParamInfo("RSI periyot", 14, 2, 200), new ParamInfo("Stochastic periyot", 14, 1, 200),
+                    new ParamInfo("%K yumuşatma", 3, 1, 50), new ParamInfo("%D periyot", 3, 1, 50) },
+            new[] { "%K", "%D" }),
+        new(IndicatorKind.Awesome, "Awesome Oscillator (AO)",
+            new[] { new ParamInfo("Hızlı", 5, 1, 200), new ParamInfo("Yavaş", 34, 2, 500) }, new[] { "AO" }),
+        new(IndicatorKind.Aroon, "Aroon", new[] { new ParamInfo("Periyot", 14, 1, 500) }, new[] { "Aroon yukarı", "Aroon aşağı" }),
+        new(IndicatorKind.Cmf, "CMF (Chaikin para akışı)", new[] { new ParamInfo("Periyot", 20, 1, 500) }, new[] { "CMF" }),
+        new(IndicatorKind.Trix, "TRIX",
+            new[] { new ParamInfo("Periyot", 18, 1, 200), new ParamInfo("Sinyal", 9, 1, 200) }, new[] { "TRIX", "Sinyal" }),
+        new(IndicatorKind.Tsi, "TSI (True Strength)",
+            new[] { new ParamInfo("Uzun", 25, 1, 200), new ParamInfo("Kısa", 13, 1, 200), new ParamInfo("Sinyal", 13, 1, 200) },
+            new[] { "TSI", "Sinyal" }),
+        new(IndicatorKind.UltimateOsc, "Ultimate Oscillator",
+            new[] { new ParamInfo("Kısa", 7, 1, 200), new ParamInfo("Orta", 14, 1, 300), new ParamInfo("Uzun", 28, 1, 500) },
+            new[] { "UO" }),
+        new(IndicatorKind.WaveTrend, "WaveTrend (LazyBear)",
+            new[] { new ParamInfo("Kanal periyot", 10, 1, 200), new ParamInfo("Ortalama periyot", 21, 1, 300), new ParamInfo("Sinyal", 4, 1, 100) },
+            new[] { "WT1", "WT2 (sinyal)" }),
+        new(IndicatorKind.SqueezeMomentum, "Squeeze Momentum",
+            new[] { new ParamInfo("Bollinger periyot", 20, 2, 500), new ParamInfo("Bollinger çarpanı", 2, 0.1, 10, false, 0.1),
+                    new ParamInfo("Keltner periyot", 20, 2, 500), new ParamInfo("Keltner çarpanı", 1.5, 0.1, 10, false, 0.1) },
+            new[] { "Momentum", "Sıkışma (1 = var, 0 = yok)" }),
+        new(IndicatorKind.Vortex, "Vortex (VI)", new[] { new ParamInfo("Periyot", 14, 1, 500) }, new[] { "VI+", "VI-" }),
 
         // ---- Kıvanç Özbilgiç (TradingView) göstergeleri
         new(IndicatorKind.Ott, "OTT (Optimized Trend Tracker)",

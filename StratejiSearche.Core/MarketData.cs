@@ -135,6 +135,8 @@ public class ChartIndicator
     {
         IndicatorKind.Ichimoku => new() { new AreaFill { From = 2, To = 3, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 25 } },
         IndicatorKind.AlphaTrend => new() { new AreaFill { From = 0, To = 1, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 25 } },
+        IndicatorKind.Awesome or IndicatorKind.SqueezeMomentum or IndicatorKind.Cmf =>
+            new() { new AreaFill { From = 0, To = -1, Level = 0, UpColor = "#26A69A", DownColor = "#EF5350", Opacity = 35 } },
         _ => new()
     };
 
@@ -357,6 +359,11 @@ public class MarketWatchSettings
         IndicatorKind.Adx => new[] { 25.0 },
         IndicatorKind.Macd or IndicatorKind.Roc => new[] { 0.0 },
         IndicatorKind.Sott => new[] { 1020.0, 1080.0 },
+        IndicatorKind.StochRsi => new[] { 20.0, 80.0 },
+        IndicatorKind.UltimateOsc or IndicatorKind.Aroon => new[] { 30.0, 70.0 },
+        IndicatorKind.WaveTrend => new[] { -60.0, -53.0, 53.0, 60.0 },
+        IndicatorKind.Awesome or IndicatorKind.Cmf or IndicatorKind.Trix or IndicatorKind.Tsi or IndicatorKind.SqueezeMomentum => new[] { 0.0 },
+        IndicatorKind.Vortex => new[] { 1.0 },
         _ => Array.Empty<double>()
     };
 

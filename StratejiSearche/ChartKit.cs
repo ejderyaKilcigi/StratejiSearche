@@ -92,7 +92,8 @@ public static class ChartKit
     public static readonly ScottPlot.Color GuideColor = ScottPlot.Color.FromHex("#888888");
 
     public static readonly string[] PanelOrder =
-        { "price", "vol", "obv", "rsi", "mfi", "stoch", "sott", "willr", "cci", "macd", "adx", "roc", "atr", "stdir", "kdir" };
+        { "price", "vol", "obv", "rsi", "mfi", "stoch", "sott", "willr", "cci", "macd", "adx", "roc", "atr",
+          "stochrsi", "uo", "aroon", "wt", "tsi", "trix", "ao", "sqz", "sqzon", "cmf", "vortex", "stdir", "kdir" };
 
     /// <summary>
     /// İşlem çizgileri (giriş→çıkış, kârlı yeşil / zararlı kırmızı) ve giriş/çıkış işaretleri.
@@ -145,10 +146,12 @@ public static class ChartKit
         IndicatorKind.Price or IndicatorKind.Sma or IndicatorKind.Ema or IndicatorKind.Bollinger
             or IndicatorKind.Wma or IndicatorKind.Vwap or IndicatorKind.ParabolicSar
             or IndicatorKind.Ichimoku or IndicatorKind.Donchian
-            or IndicatorKind.Tott or IndicatorKind.AlphaTrend or IndicatorKind.TillsonT3 or IndicatorKind.MavilimW => "price",
+            or IndicatorKind.Tott or IndicatorKind.AlphaTrend or IndicatorKind.TillsonT3 or IndicatorKind.MavilimW
+            or IndicatorKind.Hma or IndicatorKind.Dema or IndicatorKind.Tema or IndicatorKind.Vwma or IndicatorKind.Kama
+            or IndicatorKind.Alma or IndicatorKind.Keltner or IndicatorKind.Alligator or IndicatorKind.PivotPoints => "price",
         IndicatorKind.Supertrend => output == 1 ? "stdir" : "price",
         IndicatorKind.Ott or IndicatorKind.Most or IndicatorKind.PMax => output == 2 ? "kdir" : "price",
-        IndicatorKind.TrendMagic => output == 1 ? "kdir" : "price",
+        IndicatorKind.TrendMagic or IndicatorKind.Chandelier => output == 1 ? "kdir" : "price",
         IndicatorKind.Sott => "sott",
         IndicatorKind.Volume => "vol",
         IndicatorKind.Rsi => "rsi",
@@ -161,6 +164,16 @@ public static class ChartKit
         IndicatorKind.Mfi => "mfi",
         IndicatorKind.Obv => "obv",
         IndicatorKind.Roc => "roc",
+        IndicatorKind.StochRsi => "stochrsi",
+        IndicatorKind.UltimateOsc => "uo",
+        IndicatorKind.Aroon => "aroon",
+        IndicatorKind.WaveTrend => "wt",
+        IndicatorKind.Tsi => "tsi",
+        IndicatorKind.Trix => "trix",
+        IndicatorKind.Awesome => "ao",
+        IndicatorKind.SqueezeMomentum => output == 1 ? "sqzon" : "sqz",
+        IndicatorKind.Cmf => "cmf",
+        IndicatorKind.Vortex => "vortex",
         _ => null
     };
 
@@ -231,8 +244,19 @@ public static class ChartKit
         "obv" => "OBV",
         "roc" => "ROC %",
         "stdir" => "Supertrend yönü",
-        "kdir" => "Trend yönü (OTT / MOST / PMax / Trend Magic)",
+        "kdir" => "Trend yönü",
         "sott" => "Stochastic OTT",
+        "stochrsi" => "Stoch RSI",
+        "uo" => "Ultimate",
+        "aroon" => "Aroon",
+        "wt" => "WaveTrend",
+        "tsi" => "TSI",
+        "trix" => "TRIX",
+        "ao" => "Awesome",
+        "sqz" => "Squeeze",
+        "sqzon" => "Sıkışma",
+        "cmf" => "CMF",
+        "vortex" => "Vortex",
         _ => "Fiyat"
     };
 
@@ -249,9 +273,10 @@ public static class ChartKit
     public static ChartPanel CreatePanel(string key)
     {
         var panel = new ChartPanel { Key = key, Title = PanelTitle(key) };
-        if (key is "rsi" or "stoch" or "mfi") { panel.FixedMin = 0; panel.FixedMax = 100; }
+        if (key is "rsi" or "stoch" or "mfi" or "stochrsi" or "uo" or "aroon") { panel.FixedMin = 0; panel.FixedMax = 100; }
         if (key is "willr") { panel.FixedMin = -100; panel.FixedMax = 0; }
         if (key is "stdir" or "kdir") { panel.FixedMin = -1.2; panel.FixedMax = 1.2; }
+        if (key is "sqzon") { panel.FixedMin = -0.2; panel.FixedMax = 1.2; }
         return panel;
     }
 
@@ -270,15 +295,18 @@ public static class ChartKit
         }
         return op.Kind switch
         {
-            IndicatorKind.Bollinger or IndicatorKind.Donchian or IndicatorKind.Adx => new() { O(0), O(1), O(2) },
-            IndicatorKind.Macd or IndicatorKind.Stochastic => new() { O(0), O(1) },
+            IndicatorKind.Bollinger or IndicatorKind.Donchian or IndicatorKind.Adx
+                or IndicatorKind.Keltner or IndicatorKind.Alligator => new() { O(0), O(1), O(2) },
+            IndicatorKind.Macd or IndicatorKind.Stochastic or IndicatorKind.StochRsi or IndicatorKind.Aroon or IndicatorKind.Trix
+                or IndicatorKind.Tsi or IndicatorKind.WaveTrend or IndicatorKind.Vortex => new() { O(0), O(1) },
+            IndicatorKind.PivotPoints => new() { O(0), O(1), O(2), O(3), O(4) },
             IndicatorKind.Ichimoku => new() { O(0), O(1), O(2), O(3) },
             IndicatorKind.Supertrend => op.Output == 1 ? new() { O(0), O(1) } : new() { O(0) },
             // OTT/MOST/PMax: çizgi + ortalama; yön paneli sadece yön çıktısı seçildiyse
             IndicatorKind.Ott or IndicatorKind.Most or IndicatorKind.PMax => op.Output == 2 ? new() { O(0), O(1), O(2) } : new() { O(0), O(1) },
             IndicatorKind.Tott => new() { O(0), O(1), O(2) },
             IndicatorKind.Sott or IndicatorKind.AlphaTrend => new() { O(0), O(1) },
-            IndicatorKind.TrendMagic => op.Output == 1 ? new() { O(0), O(1) } : new() { O(0) },
+            IndicatorKind.TrendMagic or IndicatorKind.Chandelier or IndicatorKind.SqueezeMomentum => op.Output == 1 ? new() { O(0), O(1) } : new() { O(0) },
             _ => new() { op }
         };
     }
@@ -401,7 +429,12 @@ public static class ChartKit
 
     public static (double Lo, double Hi) FitPanel(ChartPanel p, double l, double r)
     {
-        if (p.FixedMin != null && p.FixedMax != null) return (p.FixedMin.Value - 4, p.FixedMax.Value + 4);
+        if (p.FixedMin != null && p.FixedMax != null)
+        {
+            // aralığın %4'ü: 0-100 panelinde 4 puan; yön (-1 / 1) panellerinde çizgi ortada ezilmez
+            double edge = (p.FixedMax.Value - p.FixedMin.Value) * 0.04;
+            return (p.FixedMin.Value - edge, p.FixedMax.Value + edge);
+        }
 
         double lo = double.MaxValue, hi = double.MinValue;
         foreach (var s in p.Lines) Extend(s.X, s.Y, l, r, ref lo, ref hi);

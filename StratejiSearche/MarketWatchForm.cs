@@ -1193,7 +1193,8 @@ public partial class MarketWatchForm : Form
 /// <summary>Piyasa takibinde gösterilecek göstergeleri seçme penceresi.</summary>
 public class IndicatorPickerForm : Form
 {
-    private readonly ListBox _list = new() { Width = 300, Height = 230, IntegralHeight = false };
+    private const string HiddenSuffix = "  (gizli)";
+    private readonly ListBox _list = new() { Height = EditorUi.S(270), IntegralHeight = false, HorizontalScrollbar = true };
     private readonly OperandEditor _editor = new("Gösterge");
     private readonly List<ChartIndicator> _items;
 
@@ -1227,7 +1228,7 @@ public class IndicatorPickerForm : Form
         left.Controls.Add(btnPine);
         left.Controls.Add(new Label
         {
-            AutoSize = true, MaximumSize = new Size(290, 0), ForeColor = Theme.Muted,
+            AutoSize = true, MaximumSize = new Size(EditorUi.S(290), 0), ForeColor = Theme.Muted,
             Text = "Çok çıktılı göstergelerin (Bollinger, MACD, Ichimoku, ADX...) tüm çizgileri birlikte çizilir."
         });
 
@@ -1298,10 +1299,27 @@ public class IndicatorPickerForm : Form
         Theme.Attach(this);
     }
 
+    /// <summary>
+    /// Listenin genişliği: adlar "(gizli)" ekiyle birlikte kesilmeden sığar. Tüm yerleşik göstergeler baştan hesaba katılır ki
+    /// gösterge ekledikçe pencere büyüyüp kaymasın. Çok uzun Pine adları için üst sınır vardır; onlar yana kaydırılarak okunur.
+    /// </summary>
+    private void FitListWidth()
+    {
+        int TextWidth(string s) => TextRenderer.MeasureText(s, Font).Width;
+        int widest = IndicatorCatalog.All
+            .Select(x => ChartKit.DisplayName(Operand.WithDefaults(x.Kind)) + HiddenSuffix)
+            .Concat(_list.Items.Cast<string>())
+            .Max(TextWidth);
+        int extra = SystemInformation.VerticalScrollBarWidth + EditorUi.S(12);
+        _list.Width = Math.Max(_list.Width, Math.Clamp(widest + extra, EditorUi.S(300), EditorUi.S(460)));
+        _list.HorizontalExtent = _list.Items.Count == 0 ? 0 : _list.Items.Cast<string>().Max(TextWidth);
+    }
+
     private void RefreshList()
     {
         _list.Items.Clear();
-        foreach (var o in _items) _list.Items.Add(ChartKit.DisplayName(o.Op) + (o.Visible ? "" : "  (gizli)"));
+        foreach (var o in _items) _list.Items.Add(ChartKit.DisplayName(o.Op) + (o.Visible ? "" : HiddenSuffix));
+        FitListWidth();
     }
 }
 
@@ -1474,6 +1492,14 @@ public class IndicatorStyleForm : Form
         BuildFillRows();
     }
 
+    /// <summary>Çizgi adı kutusu: ad sığacak kadar geniş; çok uzun adlar liste açılınca tam görünür.</summary>
+    private static void FitCombo(ComboBox cb)
+    {
+        int w = EditorUi.WidestItem(cb);
+        cb.Width = Math.Clamp(w, EditorUi.S(110), EditorUi.S(190));
+        cb.DropDownWidth = Math.Max(cb.Width, w);
+    }
+
     private void BuildFillRows()
     {
         _fillRows.SuspendLayout();
@@ -1488,11 +1514,13 @@ public class IndicatorStyleForm : Form
             var f = fill;
             var cmbFrom = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
             cmbFrom.Items.AddRange(names.ToArray<object>());
+            FitCombo(cmbFrom);
             cmbFrom.SelectedIndex = Math.Clamp(f.From, 0, names.Count - 1);
 
             var cmbTo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
             cmbTo.Items.AddRange(names.ToArray<object>());
             cmbTo.Items.Add("Sabit seviye");
+            FitCombo(cmbTo);
             cmbTo.SelectedIndex = f.To >= 0 && f.To < names.Count ? f.To : names.Count;
 
             var level = new NumericUpDown

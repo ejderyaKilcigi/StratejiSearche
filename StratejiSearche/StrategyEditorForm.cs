@@ -9,7 +9,7 @@ namespace StratejiSearche;
 /// <summary>Bir operand (indikatör / fiyat / sabit) seçmek ve parametrelerini girmek için kutu.</summary>
 public class OperandEditor : GroupBox
 {
-    private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, MaxDropDownItems = 20 };
     private readonly ComboBox _output = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     /// <summary>En fazla parametre sayısı (PMax, TOTT, SOTT: 4).</summary>
     public const int MaxParams = 4;
@@ -185,6 +185,7 @@ public class OperandEditor : GroupBox
 
         _output.Items.Clear();
         foreach (var name in info.Outputs) _output.Items.Add(name);
+        _output.DropDownWidth = Math.Max(_output.Width, WidestItem(_output));
         _output.SelectedIndex = source != null && source.Output >= 0 && source.Output < info.Outputs.Length
             ? source.Output : 0;
         // gizlenen kutunun hücresi yerini korur: kutu boyu ve diğer satırların yeri değişmez
@@ -196,8 +197,12 @@ public class OperandEditor : GroupBox
             bool has = i < info.Params.Length;
             var p = has ? info.Params[i] : null;
             _labels[i].Text = has ? p!.Name : "";
-            _nums[i].Visible = has && p!.Choices == null;
-            _choices[i].Visible = has && p!.Choices != null;
+            // önce gizle, sonra göster: ikisi bir an bile birlikte görünürse hücre genişler ve pencere kayar
+            bool num = has && p!.Choices == null, choice = has && p!.Choices != null;
+            if (!num) _nums[i].Visible = false;
+            if (!choice) _choices[i].Visible = false;
+            if (num) _nums[i].Visible = true;
+            if (choice) _choices[i].Visible = true;
             if (!has) continue;
             _labels[i].Text = p!.Name;
 
