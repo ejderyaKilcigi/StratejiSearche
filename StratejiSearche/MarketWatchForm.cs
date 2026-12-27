@@ -113,7 +113,7 @@ public partial class MarketWatchForm : Form
 
         _chartTimer.Tick += async (_, _) => await PollChartAsync();
         _tickerTimer.Tick += async (_, _) => await PollTickersAsync();
-        _syncTimer.Tick += (_, _) => SyncAxes();
+        _syncTimer.Tick += (_, _) => { SyncAxes(); CheckGuides(); };
 
         Shown += async (_, _) =>
         {
@@ -381,6 +381,9 @@ public partial class MarketWatchForm : Form
             case Keys.Control | Keys.T:
                 OpenInLab(_settings.Symbol);
                 return true;
+            case Keys.Control | Keys.K:
+                if ((msg.LParam.ToInt64() & (1L << 30)) == 0) ToggleGuides();   // tuş basılı kalınca tekrar tekrar açılıp kapanmasın
+                return true;
             // izleme listesinde seçili grubu / sembolü yukarı-aşağı taşı
             case Keys.Control | Keys.Up when _grid.ContainsFocus:
                 ShiftSelectedWatchItem(-1);
@@ -568,7 +571,7 @@ public partial class MarketWatchForm : Form
         var (panels, legendMap) = BuildIndicatorPanels(candles, xs);
         var overlay = panels.FirstOrDefault(p => p.Key == "price");
         var subs = panels.Where(p => p.Key != "price").ToList();
-        EnsureSubPlots(subs.Count);
+        EnsureSubPlots(subs.Select(p => p.Key));
 
         // ---- fiyat
         var pp = _plot.Plot;
@@ -648,9 +651,11 @@ public partial class MarketWatchForm : Form
             var (lo, hi) = k == 0 ? FitPrice(candles, xs, overlay, l, r) : FitPanel(subs[k - 1], l, r);
             var ax = all[k].Plot.Axes;
             ax.SetLimits(l, r, lo, hi, ax.Bottom, ax.Right);
-            all[k].Refresh();
             _lastL[k] = l; _lastR[k] = r;
         }
+        RenderGuides(refresh: false);
+        foreach (var fp in all) fp.Refresh();
+        foreach (var d in _dividers) d.Invalidate();   // tema değişmiş olabilir
     }
 
     private List<ScottPlot.WinForms.FormsPlot> AllPlots(int subCount)
@@ -658,26 +663,6 @@ public partial class MarketWatchForm : Form
         var all = new List<ScottPlot.WinForms.FormsPlot> { _plot };
         all.AddRange(_subPlots.Take(subCount));
         return all;
-    }
-
-    private void EnsureSubPlots(int count)
-    {
-        if (_subPlots.Count == count) return;
-        _chartLayout.SuspendLayout();
-        foreach (var old in _subPlots) { _chartLayout.Controls.Remove(old); old.Dispose(); }
-        _subPlots.Clear();
-        _chartLayout.RowStyles.Clear();
-        _chartLayout.RowCount = 1 + count;
-        _chartLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        for (int i = 0; i < count; i++)
-        {
-            var fp = new ScottPlot.WinForms.FormsPlot { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            _chartLayout.RowStyles.Add(new RowStyle(SizeType.Percent, count == 1 ? 40 : 30));
-            _chartLayout.Controls.Add(fp, 0, i + 1);
-            _subPlots.Add(fp);
-            HookPlot(fp);
-        }
-        _chartLayout.ResumeLayout(true);
     }
 
     private static (double Lo, double Hi) FitPrice(List<Candle> c, double[] xs, ChartPanel? overlay, double l, double r)
@@ -741,6 +726,7 @@ public partial class MarketWatchForm : Form
             _lastL[j] = l; _lastR[j] = r;
         }
         RefitY(all, l, r);   // dikey ölçek her zaman görünen mumlara göre
+        RenderGuides(refresh: false);
         foreach (var fp in all) fp.Refresh();
     }
 

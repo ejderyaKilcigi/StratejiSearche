@@ -291,6 +291,10 @@ public class MarketWatchSettings
     public Dictionary<string, float>? ColumnWeights { get; set; }
     /// <summary>Sağdaki izleme listesi panelinin genişliği (piksel).</summary>
     public int ListPanelWidth { get; set; } = 380;
+    /// <summary>Fiyat ve osilatör panellerinin yükseklik payları (panel anahtarına göre, fiyat = 100). Null = varsayılan.</summary>
+    public Dictionary<string, double>? PaneHeights { get; set; }
+    /// <summary>Kılavuz çizgiler sürekli açık mı (kapalıyken yalnızca Ctrl basılı tutulunca görünür).</summary>
+    public bool GuideLines { get; set; }
     /// <summary>Sembole göre kaydedilen grafik çizimleri.</summary>
     public Dictionary<string, List<ChartDrawing>> Drawings { get; set; } = new();
     /// <summary>Yeni çizimlerin rengi.</summary>

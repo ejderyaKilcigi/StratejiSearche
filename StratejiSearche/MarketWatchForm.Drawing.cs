@@ -63,6 +63,7 @@ public partial class MarketWatchForm
         _btnCursor = Tool("↖ İmleç", "İmleç: grafiği kaydır / çizim seç (Esc)", null);
         _btnCursor.Click += (_, _) => SelectTool(null);
         _drawBar.Controls.Add(_btnCursor);
+        _drawBar.Controls.Add(CreateGuideButton());
         _drawBar.Controls.Add(Sep());
         _drawBar.Controls.Add(Tool("╱ Trend", "Trend çizgisi: iki noktaya tıkla", DrawingKind.TrendLine));
         _drawBar.Controls.Add(Tool("― Yatay", "Yatay çizgi: bir noktaya tıkla", DrawingKind.HorizontalLine));
@@ -119,6 +120,7 @@ public partial class MarketWatchForm
         fp.UserInputProcessor.LeftClickDragPan(true, true, false);
         fp.UserInputProcessor.RightClickDragZoom(true, true, false);
         fp.UserInputProcessor.DoubleLeftClickBenchmark(false);
+        IgnoreAxisLockKeys(fp);
         if (_tool != null) fp.UserInputProcessor.Disable();
         fp.Cursor = _tool == null ? Cursors.Default : Cursors.Cross;
 
@@ -129,6 +131,8 @@ public partial class MarketWatchForm
             t.MouseDown += Plot_MouseDown;
             t.MouseMove += Plot_MouseMove;
             t.MouseUp += Plot_MouseUp;
+            t.MouseMove += (_, e) => MoveGuides(fp, e.Location);
+            t.MouseLeave += (_, _) => CheckGuides();
         }
         fp.Menu?.Add("Seçili çizimi sil", _ => DeleteSelected());
         fp.Menu?.Add("Bu sembolün tüm çizimlerini sil", _ => ClearDrawings());
@@ -169,13 +173,16 @@ public partial class MarketWatchForm
         if (_btnCursor == null) return;
         var accent = Theme.IsDark ? System.Drawing.Color.FromArgb(59, 130, 246) : System.Drawing.Color.FromArgb(37, 99, 235);
         var normal = Theme.IsDark ? System.Drawing.Color.FromArgb(78, 82, 90) : System.Drawing.Color.Silver;
-        var buttons = _toolButtons.Select(kv => (Button: kv.Value, On: _tool == kv.Key)).Append((_btnCursor, _tool == null));
+        var buttons = _toolButtons.Select(kv => (Button: kv.Value, On: _tool == kv.Key)).Append((_btnCursor, _tool == null))
+            .Append((_btnGuide, _settings.GuideLines));
         foreach (var (b, on) in buttons)
         {
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderSize = on ? 2 : 1;
             b.FlatAppearance.BorderColor = on ? accent : normal;
         }
+        // kalın kenarlık düğmeyi büyütür: iç boşluk azaltılır ki yandaki düğmeler açıp kapatırken kaymasın
+        _btnGuide.Padding = _settings.GuideLines ? new Padding(5, 1, 5, 1) : new Padding(6, 2, 6, 2);
         _btnDeleteSel.Enabled = _selected != null;
     }
 
