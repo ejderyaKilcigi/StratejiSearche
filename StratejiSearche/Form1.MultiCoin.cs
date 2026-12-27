@@ -101,6 +101,15 @@ public partial class Form1
             }
             gridMc.Columns.Add(col);
         }
+        // başlıklar dar pencerede ve yüksek ekran ölçeğinde de kesilmesin
+        gridMc.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        void FitHeaders()
+        {
+            foreach (DataGridViewColumn c in gridMc.Columns)
+                c.MinimumWidth = TextRenderer.MeasureText(c.HeaderText, gridMc.Font).Width + gridMc.Font.Height / 2;
+        }
+        gridMc.HandleCreated += (_, _) => FitHeaders();
+        gridMc.FontChanged += (_, _) => FitHeaders();
         gridMc.Columns[2].DefaultCellStyle.Format = "N0";
         gridMc.Columns[3].DefaultCellStyle.Format = "N0";
         for (int i = 4; i <= 8; i++) gridMc.Columns[i].DefaultCellStyle.Format = "N2";

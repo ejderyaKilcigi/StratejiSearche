@@ -269,7 +269,7 @@ public static class Theme
     {
         if (!DrawnTabs.TryGetValue(tc, out _))
         {
-            DrawnTabs.Add(tc, new object());
+            DrawnTabs.Add(tc, new TabStripPainter(tc));
             tc.DrawItem += (_, e) =>
             {
                 var page = tc.TabPages[e.Index];
@@ -283,6 +283,57 @@ public static class Theme
         }
         tc.DrawMode = TabDrawMode.OwnerDrawFixed;
         tc.Invalidate();
+    }
+
+    /// <summary>
+    /// Koyu temada sekmelerin yanındaki boş şeridi ve sayfa kenarlığını boyar. TabControl bu alanları
+    /// tema renklerine bakmadan sistem rengiyle çizer; açık temada çizime karışılmaz.
+    /// </summary>
+    private sealed class TabStripPainter : NativeWindow
+    {
+        private const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014, WM_PRINTCLIENT = 0x0318;
+        private readonly TabControl _tc;
+
+        public TabStripPainter(TabControl tc)
+        {
+            _tc = tc;
+            tc.HandleCreated += (_, _) => AssignHandle(tc.Handle);
+            tc.HandleDestroyed += (_, _) => ReleaseHandle();
+            if (tc.IsHandleCreated) AssignHandle(tc.Handle);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (IsDark && m.Msg == WM_ERASEBKGND && m.WParam != IntPtr.Zero)
+            {
+                using var g = Graphics.FromHdc(m.WParam);
+                FillEmpty(g, includeTabs: true);   // sekmelerin altında eski çizimden iz kalmasın
+                m.Result = 1;
+                return;
+            }
+            base.WndProc(ref m);
+            if (!IsDark) return;
+            if (m.Msg == WM_PAINT)
+            {
+                using var g = Graphics.FromHwnd(Handle);
+                FillEmpty(g);
+            }
+            else if (m.Msg == WM_PRINTCLIENT && m.WParam != IntPtr.Zero)
+            {
+                using var g = Graphics.FromHdc(m.WParam);
+                FillEmpty(g);
+            }
+        }
+
+        private void FillEmpty(Graphics g, bool includeTabs = false)
+        {
+            using var region = new Region(_tc.ClientRectangle);
+            if (!includeTabs)
+                for (int i = 0; i < _tc.TabCount; i++) region.Exclude(_tc.GetTabRect(i));
+            if (_tc.SelectedTab is { } page) region.Exclude(page.Bounds);
+            using var b = new SolidBrush(DBack);
+            g.FillRegion(b, region);
+        }
     }
 
     // ------------------------------------------------------------ menüler

@@ -478,24 +478,8 @@ public partial class Form1 : Form
         _cards.Visible = true;
 
         // --- Fiyat grafiği + işlem işaretleri
-        var ohlcs = candles.Select(c => new ScottPlot.OHLC(
-            (double)c.Open, (double)c.High, (double)c.Low, (double)c.Close,
-            c.OpenTime, span)).ToList();
-
-        var pp = plotPrice.Plot;
-        pp.Clear();
+        // işaretler, başlık ve ilk görünüm (son N mum) RedrawChart içinde ayarlanır
         DrawPriceChart(symbol, interval, span, candles, result);
-        AddMarkers(pp, result.Trades.Where(t => t.Direction == 1).Select(t => (t.EntryTime, t.EntryPrice)),
-            ScottPlot.MarkerShape.FilledTriangleUp, ScottPlot.Colors.Green, 11);
-        AddMarkers(pp, result.Trades.Where(t => t.Direction == -1).Select(t => (t.EntryTime, t.EntryPrice)),
-            ScottPlot.MarkerShape.FilledTriangleDown, ScottPlot.Colors.Red, 11);
-        AddMarkers(pp, result.Trades.Select(t => (t.ExitTime, t.ExitPrice)),
-            ScottPlot.MarkerShape.FilledDiamond, ScottPlot.Colors.Orange, 7);
-        pp.Axes.DateTimeTicksBottom();
-        Theme.StylePlot(pp);
-        pp.Title($"{symbol} {interval}  (yeşil ▲ long giriş, kırmızı ▼ short giriş, turuncu ◆ çıkış)");
-        pp.Axes.AutoScale();
-        plotPrice.Refresh();
 
         // --- Sermaye eğrisi (al-tut ile karşılaştırma, al-tut 1x)
         var xs = candles.Select(c => c.OpenTime.ToOADate()).ToArray();
