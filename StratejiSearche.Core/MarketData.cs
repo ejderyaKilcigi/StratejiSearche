@@ -166,7 +166,36 @@ public class AreaFill
     /// <summary>Opaklık yüzdesi: 0 tamamen şeffaf, 100 tamamen dolu.</summary>
     public int Opacity { get; set; } = 20;
 
+    /// <summary>
+    /// Değer aralığı: panelde <see cref="Min"/> ile <see cref="Max"/> arasındaki yatay bant UpColor ile boyanır
+    /// (RSI'da 30-70 arası gibi). From, To, Level ve DownColor kullanılmaz.
+    /// </summary>
+    public bool Band { get; set; }
+    /// <summary>Bandın alt değeri; null ise panelin altına kadar ("30 altı" gibi).</summary>
+    public double? Min { get; set; }
+    /// <summary>Bandın üst değeri; null ise panelin üstüne kadar ("70 üstü" gibi).</summary>
+    public double? Max { get; set; }
+
     public AreaFill Copy() => (AreaFill)MemberwiseClone();
+
+    public static AreaFill Range(double? min, double? max, string color) =>
+        new() { Band = true, Min = min, Max = max, UpColor = color, DownColor = color };
+
+    /// <summary>
+    /// "Değer aralığı ekle" için sıradaki öneri. Kılavuz seviyeleri 30 / 70 olan göstergede sırayla
+    /// 30-70 arası yeşil, 30 altı kırmızı, 70 üstü kırmızı; tek seviyede üstü yeşil, altı kırmızı.
+    /// </summary>
+    public static AreaFill NextRange(IEnumerable<AreaFill> existing, IEnumerable<double> guideLevels)
+    {
+        const string green = "#26A69A", red = "#EF5350";
+        var g = guideLevels.OrderBy(v => v).ToList();
+        if (g.Count == 0) return Range(0, 100, green);
+        var order = g.Count == 1
+            ? new[] { Range(g[0], null, green), Range(null, g[0], red) }
+            : new[] { Range(g[0], g[^1], green), Range(null, g[0], red), Range(g[^1], null, red) };
+        var bands = existing.Where(f => f.Band).ToList();
+        return order.FirstOrDefault(o => !bands.Any(b => b.Min.HasValue == o.Min.HasValue && b.Max.HasValue == o.Max.HasValue)) ?? order[0];
+    }
 }
 
 /// <summary>Alan boyamasının çokgenlerini hesaplar (çizgilerin kesiştiği yerde renk değişir).</summary>

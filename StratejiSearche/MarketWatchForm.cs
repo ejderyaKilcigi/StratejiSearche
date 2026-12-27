@@ -569,7 +569,10 @@ public partial class MarketWatchForm : Form
         var pp = _plot.Plot;
         pp.Clear();
         if (overlay != null)
+        {
+            foreach (var b in overlay.Bands) pp.Add.Plottable(b);
             foreach (var f in overlay.Fills) PlotFill(pp, f);   // bulut mumların arkasında kalsın
+        }
         pp.Add.Candlestick(candles.Select(c => new ScottPlot.OHLC(
             (double)c.Open, (double)c.High, (double)c.Low, (double)c.Close, c.OpenTime, span)).ToList());
         if (overlay != null)
@@ -602,6 +605,7 @@ public partial class MarketWatchForm : Form
             var sp = subs[i];
             var p = _subPlots[i].Plot;
             p.Clear();
+            foreach (var b in sp.Bands) p.Add.Plottable(b);
             foreach (var f in sp.Fills) PlotFill(p, f);
             foreach (var s in sp.Lines) PlotSeries(p, s, 1.5f);
             foreach (var h in sp.HLines) PlotHLine(p, h, xs[0], xs[^1]);
@@ -840,6 +844,14 @@ public partial class MarketWatchForm : Form
             // alan boyamaları
             foreach (var fill in ind.Fills ?? ChartIndicator.DefaultFills(ind.Op))
             {
+                if (fill.Band)
+                {
+                    Get(mainKey).Bands.Add(new ValueBand
+                    {
+                        Min = fill.Min, Max = fill.Max, Color = FillColor(fill.UpColor, fill.Opacity, WinColor)
+                    });
+                    continue;
+                }
                 if (fill.From < 0 || fill.From >= ops.Count || fill.To >= ops.Count || fill.To == fill.From) continue;
                 var fx = outX[fill.From];
                 var fa = outY[fill.From];
@@ -1270,6 +1282,7 @@ public class IndicatorStyleForm : Form
     private readonly FlowLayoutPanel _colorRows = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly List<Color> _colors = new();
     private readonly FlowLayoutPanel _fillRows = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+    private readonly TableLayoutPanel _bandRows = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
     private readonly List<AreaFill> _fills;
     private string _kind;
     /// <summary>Bir göstergenin en fazla çizgi sayısı (Pine göstergelerinde plot sayısı 16'ya kadar).</summary>
@@ -1305,6 +1318,15 @@ public class IndicatorStyleForm : Form
         var btnAddFill = MarketWatchForm.AutoButton("+ Alan ekle");
         btnAddFill.Click += (_, _) => AddFill();
         right.Controls.Add(btnAddFill);
+        right.Controls.Add(new Label { Text = "Değer aralığı boyama (iki değer arası, bir değerin altı ya da üstü):", AutoSize = true, Margin = new Padding(3, 10, 3, 2) });
+        right.Controls.Add(_bandRows);
+        var btnAddBand = MarketWatchForm.AutoButton("+ Değer aralığı ekle");
+        btnAddBand.Click += (_, _) =>
+        {
+            _fills.Add(AreaFill.NextRange(_fills, MarketWatchSettings.GuideLevels(_editor.Value)));
+            BuildBandRows();
+        };
+        right.Controls.Add(btnAddBand);
 
         var btnOk = MarketWatchForm.AutoButton("Tamam");
         var btnCancel = MarketWatchForm.AutoButton("İptal");
@@ -1328,6 +1350,7 @@ public class IndicatorStyleForm : Form
         // Gösterge türü değişince renk satırları yeni çıktılara göre yenilenir
         _editor.KindChanged += (_, _) => { BuildColorRows(); OnKindMaybeChanged(); };
         BuildFillRows();
+        BuildBandRows();
 
         btnOk.Click += (_, _) => Apply();
         Theme.Attach(this);
@@ -1397,9 +1420,10 @@ public class IndicatorStyleForm : Form
         _kind = kind;
         // yeni türün çizgileriyle uyuşmayan alanlar atılır; türün varsayılan alanı (Ichimoku bulutu) eklenir
         int n = ChartKit.ExpandForChart(_editor.Value).Count;
-        _fills.RemoveAll(f => f.From >= n || f.To >= n);
+        _fills.RemoveAll(f => f.Band || f.From >= n || f.To >= n);   // değer aralıkları eski göstergenin ölçeğine göreydi
         if (_fills.Count == 0) _fills.AddRange(ChartIndicator.DefaultFills(op));
         BuildFillRows();
+        BuildBandRows();
     }
 
     private void AddFill()
@@ -1421,10 +1445,10 @@ public class IndicatorStyleForm : Form
         foreach (Control c in _fillRows.Controls.Cast<Control>().ToList()) c.Dispose();
         _fillRows.Controls.Clear();
         var names = OutputNames();
-        if (_fills.Count == 0)
+        if (_fills.All(x => x.Band))
             _fillRows.Controls.Add(new Label { Text = "Boyalı alan yok.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(3, 2, 3, 2) });
 
-        foreach (var fill in _fills)
+        foreach (var fill in _fills.Where(x => !x.Band))
         {
             var f = fill;
             var cmbFrom = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
@@ -1470,6 +1494,77 @@ public class IndicatorStyleForm : Form
         Theme.ApplyTo(_fillRows);
     }
 
+    /// <summary>Değer aralığı satırları. Sütunlar sabit: tek değerli satırlarda da renk ve opaklık hizalı kalır.</summary>
+    private void BuildBandRows()
+    {
+        _bandRows.SuspendLayout();
+        foreach (Control c in _bandRows.Controls.Cast<Control>().ToList()) c.Dispose();
+        _bandRows.Controls.Clear();
+        _bandRows.RowStyles.Clear();
+        _bandRows.ColumnStyles.Clear();
+        _bandRows.ColumnCount = 8;
+        _bandRows.RowCount = 0;
+        for (int i = 0; i < _bandRows.ColumnCount; i++)
+            _bandRows.ColumnStyles.Add(i switch
+            {
+                2 => new ColumnStyle(SizeType.Absolute, EditorUi.S(18)),
+                3 => new ColumnStyle(SizeType.Absolute, EditorUi.S(94)),
+                _ => new ColumnStyle(SizeType.AutoSize)
+            });
+
+        Label L(string t) => new() { Text = t, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 0, 2, 0) };
+        NumericUpDown Num(double v) => new()
+        {
+            Minimum = -1_000_000_000, Maximum = 1_000_000_000, DecimalPlaces = 2, Width = EditorUi.S(88),
+            Value = (decimal)Math.Clamp(v, -1e9, 1e9), Anchor = AnchorStyles.Left
+        };
+
+        var bands = _fills.Where(x => x.Band).ToList();
+        if (bands.Count == 0)
+        {
+            var none = new Label { Text = "Boyalı aralık yok.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(3, 2, 3, 2) };
+            _bandRows.Controls.Add(none, 0, 0);
+            _bandRows.SetColumnSpan(none, _bandRows.ColumnCount);
+        }
+        for (int i = 0; i < bands.Count; i++)
+        {
+            var f = bands[i];
+            var kind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left };
+            kind.Items.AddRange(new object[] { "Arası", "Altı", "Üstü" });
+            kind.Width = EditorUi.WidestItem(kind);
+            kind.SelectedIndex = f.Min == null ? 1 : f.Max == null ? 2 : 0;
+
+            var first = Num(f.Min ?? f.Max ?? 0);
+            var second = Num(f.Max ?? f.Min ?? 0);
+            var dash = L("–");
+            var opacity = new NumericUpDown { Minimum = 0, Maximum = 100, Increment = 5, Width = EditorUi.S(66), Value = Math.Clamp(f.Opacity, 0, 100), Anchor = AnchorStyles.Left };
+            var color = ColorSwatch(f.UpColor, "Aralığın rengi", hex => f.UpColor = f.DownColor = hex);
+            color.Anchor = AnchorStyles.Left;
+            var btnDel = MarketWatchForm.AutoButton("✕");
+            btnDel.Anchor = AnchorStyles.Left;
+
+            void Store()
+            {
+                double a = (double)first.Value, b = (double)second.Value;
+                f.Min = kind.SelectedIndex == 1 ? null : a;
+                f.Max = kind.SelectedIndex switch { 0 => b, 1 => a, _ => null };
+                second.Visible = dash.Visible = kind.SelectedIndex == 0;
+            }
+            Store();
+            kind.SelectedIndexChanged += (_, _) => Store();
+            first.ValueChanged += (_, _) => Store();
+            second.ValueChanged += (_, _) => Store();
+            opacity.ValueChanged += (_, _) => f.Opacity = (int)opacity.Value;
+            btnDel.Click += (_, _) => { _fills.Remove(f); BuildBandRows(); };
+
+            var cells = new Control[] { kind, first, dash, second, color, L("Opaklık %:"), opacity, btnDel };
+            _bandRows.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int c = 0; c < cells.Length; c++) _bandRows.Controls.Add(cells[c], c, i);
+        }
+        _bandRows.ResumeLayout();
+        Theme.ApplyTo(_bandRows);
+    }
+
     private Button ColorSwatch(string hex, string tip, Action<string> set)
     {
         Color c;
@@ -1490,8 +1585,19 @@ public class IndicatorStyleForm : Form
         return b;
     }
 
+    /// <summary>Elle yazılıp kutudan çıkılmadan Tamam'a / Enter'a basılan sayıları da işler (Value okununca metin çözülür).</summary>
+    private static void CommitTypedNumbers(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is NumericUpDown n) _ = n.Value;
+            else CommitTypedNumbers(c);
+        }
+    }
+
     private void Apply()
     {
+        CommitTypedNumbers(this);
         var op = _editor.Value;
         _target.Op = op;
         _target.Visible = _visible.Checked;
@@ -1501,7 +1607,7 @@ public class IndicatorStyleForm : Form
         _target.Width = (float)_widths[0];
         int n = ChartKit.ExpandForChart(op).Count;
         _target.Colors = _colors.Take(n).Select(c => $"#{c.R:X2}{c.G:X2}{c.B:X2}").ToList();
-        _target.Fills = _fills.Where(f => f.From >= 0 && f.From < n && f.To < n && f.To != f.From).Select(f => f.Copy()).ToList();
+        _target.Fills = _fills.Where(f => f.Band || (f.From >= 0 && f.From < n && f.To < n && f.To != f.From)).Select(f => f.Copy()).ToList();
     }
 
     private static Color ColorFor(ChartIndicator ind, int output, int index)

@@ -58,6 +58,37 @@ public class AreaFillTests
     }
 
     [Fact]
+    public void Ranges_are_suggested_in_order_from_guide_levels()
+    {
+        var fills = new List<AreaFill>();
+        for (int i = 0; i < 3; i++) fills.Add(AreaFill.NextRange(fills, MarketWatchSettings.GuideLevels(IndicatorKind.Rsi)));
+        Assert.All(fills, f => Assert.True(f.Band));
+        Assert.Equal(new (double?, double?)[] { (30, 70), (null, 30), (70, null) }, fills.Select(f => (f.Min, f.Max)));
+        Assert.Equal(fills[1].UpColor, fills[2].UpColor);
+        Assert.NotEqual(fills[0].UpColor, fills[1].UpColor);
+
+        // Williams %R seviyeleri büyükten küçüğe tanımlı: alt değer yine küçük olan
+        var w = AreaFill.NextRange(new List<AreaFill>(), MarketWatchSettings.GuideLevels(IndicatorKind.WilliamsR));
+        Assert.Equal((-80, -20), (w.Min, w.Max));
+    }
+
+    [Fact]
+    public void Ranges_survive_saving_and_old_records_are_not_ranges()
+    {
+        var s = new MarketWatchSettings();
+        s.ChartIndicators.Add(new ChartIndicator
+        {
+            Op = Operand.Of(IndicatorKind.Rsi, 14),
+            Fills = new() { AreaFill.Range(30, 70, "#00FF00"), AreaFill.Range(null, 30, "#FF0000") }
+        });
+        var back = MarketWatchSettings.FromJson(s.ToJson()).ChartIndicators[0].Fills!;
+        Assert.Equal((true, 30d, 70d, "#00FF00"), (back[0].Band, back[0].Min, back[0].Max, back[0].UpColor));
+        Assert.Null(back[1].Min);
+        Assert.Equal(30, back[1].Max);
+        Assert.False(System.Text.Json.JsonSerializer.Deserialize<AreaFill>("{\"From\":0,\"To\":-1,\"Level\":70}")!.Band);
+    }
+
+    [Fact]
     public void Ichimoku_has_default_cloud_and_fills_copy_independently()
     {
         Assert.Single(ChartIndicator.DefaultFills(IndicatorKind.Ichimoku));

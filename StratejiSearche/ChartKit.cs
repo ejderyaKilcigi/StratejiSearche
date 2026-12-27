@@ -26,6 +26,7 @@ public static class ChartKit
         public List<ChartSeries> Lines = new();
         public List<double> HLines = new();
         public List<ChartFill> Fills = new();
+        public List<ValueBand> Bands = new();
         public double? FixedMin, FixedMax;
     }
 
@@ -36,6 +37,32 @@ public static class ChartKit
         public double[] A = Array.Empty<double>();
         public double[] B = Array.Empty<double>();
         public ScottPlot.Color Up, Down;
+    }
+
+    /// <summary>
+    /// İki değer arasını panelin tüm genişliğinde boyayan yatay bant. Boş uç panelin kenarına kadar uzanır;
+    /// görünüm kaydırılınca bant da uyar ve dikey ölçeği etkilemez.
+    /// </summary>
+    public class ValueBand : ScottPlot.IPlottable
+    {
+        public double? Min, Max;
+        public ScottPlot.Color Color;
+        public bool IsVisible { get; set; } = true;
+        public ScottPlot.IAxes Axes { get; set; } = new ScottPlot.Axes();
+        public IEnumerable<ScottPlot.LegendItem> LegendItems => Array.Empty<ScottPlot.LegendItem>();
+        public ScottPlot.AxisLimits GetAxisLimits() => ScottPlot.AxisLimits.NoLimits;
+
+        public void Render(ScottPlot.RenderPack rp)
+        {
+            var area = Axes.DataRect;
+            float Y(double v) => Math.Clamp(Axes.GetPixelY(v), area.Top, area.Bottom);
+            float a = Min is { } lo ? Y(lo) : area.Bottom;
+            float b = Max is { } hi ? Y(hi) : area.Top;
+            if (Math.Abs(a - b) < 0.01f) return;
+            // kenar yumuşatma kapalı: komşu bantların sınırında çizgi oluşmasın
+            using var paint = new SkiaSharp.SKPaint { Color = Color.ToSKColor(), IsAntialias = false };
+            rp.Canvas.DrawRect(new SkiaSharp.SKRect(area.Left, Math.Min(a, b), area.Right, Math.Max(a, b)), paint);
+        }
     }
 
     /// <summary>Alanı, çizgilerin kesiştiği yerlerde renk değiştiren yarı saydam çokgenlerle çizer.</summary>
