@@ -104,6 +104,7 @@ public partial class MarketWatchForm : Form
         _txtSymbol.Text = _settings.Symbol;
         _settingText = false;
         _numBars.Value = Math.Clamp(_settings.VisibleBars, (int)_numBars.Minimum, (int)_numBars.Maximum);
+        if (WalletGroup.Sync(_settings, _wallet)) _settings.Save();
         RebuildWatchlist();
         UpdateHeaderTitle();
         HighlightInterval();
@@ -329,17 +330,21 @@ public partial class MarketWatchForm : Form
             up.Visible = down.Visible = orderSep.Visible = sym != null || isGroup;
             up.Enabled = CanShiftSelected(-1);
             down.Enabled = CanShiftSelected(+1);
-            remove.Text = isGroup ? "Grubu sil" : "Listeden çıkar";
+            // CÜZDAN grubu cüzdanla birlikte değişir: buradan silinmez, taşınmaz
+            bool inWallet = InWalletGroup;
+            remove.Text = inWallet ? "💼 Cüzdanı aç..." : isGroup ? "Grubu sil" : "Listeden çıkar";
+            move.Text = inWallet ? "Başka gruba da ekle" : "Gruba taşı";
             lab.Enabled = sym != null && AssetCatalog.Classify(sym) == AssetSource.Binance;
             move.DropDownItems.Clear();
             if (sym != null)
-                foreach (var g in _settings.Groups)
+                foreach (var g in _settings.Groups.Where(g => !WalletGroup.Is(g)))
                 {
                     var item = new ToolStripMenuItem(g.Name) { Enabled = !g.Symbols.Contains(sym) };
                     var target = g;
                     item.Click += (_, _) =>
                     {
-                        foreach (var grp in _settings.Groups) grp.Symbols.Remove(sym);
+                        if (!inWallet)
+                            foreach (var grp in _settings.Groups.Where(x => !WalletGroup.Is(x))) grp.Symbols.Remove(sym);
                         target.Symbols.Add(sym);
                         _settings.Save();
                         RebuildWatchlist();
@@ -994,6 +999,10 @@ public partial class MarketWatchForm : Form
 
     private void RebuildWatchlist()
     {
+        // aynı sembol birden çok grupta olabilir: seçim bulunduğu grupta kalsın
+        MarketWatchSettings.Group? selectedGroup = null;
+        for (int i = _grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0].Index : -1; i >= 0 && selectedGroup == null; i--)
+            selectedGroup = _grid.Rows[i].Tag as MarketWatchSettings.Group;
         _grid.Rows.Clear();
         _rowMap.Clear();
         for (int gi = 0; gi < _settings.Groups.Count; gi++)
@@ -1014,12 +1023,16 @@ public partial class MarketWatchForm : Form
             }
         }
         RefreshTickerCells();
-        SelectRow(_settings.Symbol);
+        SelectRow(_settings.Symbol, selectedGroup);
     }
 
-    private void SelectRow(string symbol)
+    private void SelectRow(string symbol, MarketWatchSettings.Group? preferred = null)
     {
+        if (preferred == null && _grid.SelectedRows.Count > 0 && _grid.SelectedRows[0].Tag is string cur && cur == symbol) return;
         _grid.ClearSelection();
+        int at = preferred?.Symbols.IndexOf(symbol) ?? -1;
+        int row = at < 0 ? -1 : _rowMap.IndexOf((_settings.Groups.IndexOf(preferred!), at));
+        if (row >= 0) { _grid.Rows[row].Selected = true; return; }
         foreach (DataGridViewRow r in _grid.Rows)
             if (r.Tag is string s && s == symbol) { r.Selected = true; break; }
     }
@@ -1095,13 +1108,23 @@ public partial class MarketWatchForm : Form
         _detVol.Text = $"24s hacim: {t.Volume.ToString("#,0.##", CultureInfo.CurrentCulture)}  (karşı varlık: {t.QuoteVolume.ToString("#,0", CultureInfo.CurrentCulture)})";
     }
 
+    /// <summary>Seçili satır, cüzdan doluyken CÜZDAN grubunda mı? (boş kalan grup normal grup gibi silinebilir)</summary>
+    private bool InWalletGroup =>
+        _wallet.Count > 0 && SelectedWatchItem() is { } sel && WalletGroup.Is(_settings.Groups[sel.G]);
+
+    /// <summary>Elle sembol eklenecek grup: seçili grup; CÜZDAN seçiliyse ya da seçim yoksa ilk normal grup.</summary>
     private MarketWatchSettings.Group SelectedGroup()
     {
         int idx = _grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0].Index : -1;
         for (int i = idx; i >= 0; i--)
-            if (_grid.Rows[i].Tag is MarketWatchSettings.Group g) return g;
-        if (_settings.Groups.Count == 0) _settings.Groups.Add(new MarketWatchSettings.Group { Name = "LİSTE" });
-        return _settings.Groups[0];
+            if (_grid.Rows[i].Tag is MarketWatchSettings.Group g)
+            {
+                if (!WalletGroup.Is(g)) return g;
+                break;
+            }
+        var first = _settings.Groups.FirstOrDefault(g => !WalletGroup.Is(g));
+        if (first == null) _settings.Groups.Add(first = new MarketWatchSettings.Group { Name = "LİSTE" });
+        return first;
     }
 
     private async Task AddCurrentSymbolAsync()
@@ -1120,6 +1143,12 @@ public partial class MarketWatchForm : Form
     private void RemoveSelectedSymbol()
     {
         if (_grid.SelectedRows.Count == 0) return;
+        if (InWalletGroup)
+        {
+            _lblStatus.Text = "CÜZDAN grubu cüzdanla birlikte değişir; varlığı cüzdandan silin.";
+            ShowWallet();
+            return;
+        }
         var row = _grid.SelectedRows[0];
         if (row.Tag is MarketWatchSettings.Group g)
         {
@@ -1129,7 +1158,7 @@ public partial class MarketWatchForm : Form
         }
         else if (row.Tag is string s)
         {
-            foreach (var grp in _settings.Groups) grp.Symbols.Remove(s);
+            foreach (var grp in _settings.Groups.Where(x => !WalletGroup.Is(x))) grp.Symbols.Remove(s);
         }
         _settings.Save();
         RebuildWatchlist();
@@ -1139,7 +1168,13 @@ public partial class MarketWatchForm : Form
     {
         string? name = Prompt.Ask(this, "Yeni grup", "Grup adı:");
         if (string.IsNullOrWhiteSpace(name)) return;
-        _settings.Groups.Add(new MarketWatchSettings.Group { Name = name.Trim().ToUpper(CultureInfo.CurrentCulture) });
+        var group = new MarketWatchSettings.Group { Name = name.Trim().ToUpper(CultureInfo.CurrentCulture) };
+        if (WalletGroup.Is(group))
+        {
+            _lblStatus.Text = "CÜZDAN grubu cüzdana varlık ekleyince kendiliğinden açılır.";
+            return;
+        }
+        _settings.Groups.Add(group);
         _settings.Save();
         RebuildWatchlist();
     }

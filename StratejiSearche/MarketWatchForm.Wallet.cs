@@ -64,10 +64,17 @@ public partial class MarketWatchForm
         }
     }
 
-    /// <summary>Cüzdan değişti: kaydet ve tüm görünümleri yenile.</summary>
+    /// <summary>Cüzdan değişti: kaydet, izleme listesindeki CÜZDAN grubunu eşitle ve tüm görünümleri yenile.</summary>
     internal void WalletChanged()
     {
         try { WalletStore.Save(_wallet); } catch (Exception ex) { ShowError("Cüzdan kaydedilemedi: " + ex.Message); }
+        if (WalletGroup.Sync(_settings, _wallet))
+        {
+            _settings.Save();
+            int scroll = _grid.FirstDisplayedScrollingRowIndex;
+            RebuildWatchlist();
+            if (scroll >= 0 && scroll < _grid.Rows.Count) _grid.FirstDisplayedScrollingRowIndex = scroll;
+        }
         UpdateWalletViews();
     }
 
