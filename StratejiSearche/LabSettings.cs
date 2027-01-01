@@ -16,6 +16,8 @@ internal class LabSettings
     public decimal StopLoss { get; set; } = 3;
     public decimal TakeProfit { get; set; }
     public decimal Funding { get; set; } = 0.01m;
+    public decimal Fee { get; set; } = 0.05m;
+    public decimal Slippage { get; set; } = 0.02m;
     public bool Long { get; set; } = true;
     public bool Short { get; set; } = true;
     public decimal PaperCapital { get; set; } = 10_000;

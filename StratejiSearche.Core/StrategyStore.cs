@@ -16,12 +16,13 @@ public static class StrategyStore
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "StratejiSearche", "strategies");
 
-    public static List<StrategyDefinition> LoadAll()
+    public static List<StrategyDefinition> LoadAll(string? folder = null)
     {
+        folder ??= Folder;
         var list = new List<StrategyDefinition>();
-        if (!Directory.Exists(Folder)) return list;
+        if (!Directory.Exists(folder)) return list;
 
-        foreach (var file in Directory.GetFiles(Folder, "*.json"))
+        foreach (var file in Directory.GetFiles(folder, "*.json"))
         {
             try
             {
@@ -33,10 +34,10 @@ public static class StrategyStore
         return list.OrderBy(x => x.Name).ToList();
     }
 
-    public static void Save(StrategyDefinition def)
+    public static void Save(StrategyDefinition def, string? folder = null)
     {
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(PathFor(def.Name), JsonSerializer.Serialize(def, Options));
+        Directory.CreateDirectory(folder ?? Folder);
+        File.WriteAllText(PathFor(def.Name, folder), JsonSerializer.Serialize(def, Options));
     }
 
     public static void Delete(string name)
@@ -45,10 +46,10 @@ public static class StrategyStore
         if (File.Exists(path)) File.Delete(path);
     }
 
-    private static string PathFor(string name)
+    private static string PathFor(string name, string? folder = null)
     {
         foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
-        return Path.Combine(Folder, name + ".json");
+        return Path.Combine(folder ?? Folder, name + ".json");
     }
 
     /// <summary>Klasör boşsa örnek stratejileri oluşturur; çoklu zaman dilimi örneğini bir kez ekler.</summary>
@@ -58,6 +59,16 @@ public static class StrategyStore
         if (!(Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.json").Length > 1)) EnsureBasicSamples();
         EnsureBranchSample();   // temel örneklerden sonra: boş klasör kontrolünü bozmasın
         EnsureOnce(".kivanc-sample-added", KivancSampleName, KivancSample);
+        EnsurePresets();        // en sonda: boş klasör kontrolünü bozmasın
+    }
+
+    /// <summary>
+    /// 30m ve 1h hazır stratejilerini bir kez ekler. Aynı adlı kayıt varsa üzerine yazmaz; silinen ya da adı değiştirilen tekrar eklenmez.
+    /// </summary>
+    public static void EnsurePresets(string? folder = null)
+    {
+        foreach (var p in PresetStrategies.All)
+            EnsureOnce($".preset-{p.Interval}-{p.TemplateId}-added", p.Name, p.Build, folder);
     }
 
     public const string KivancSampleName = "Örnek: OTT + PMax (Kıvanç Özbilgiç)";
@@ -83,14 +94,14 @@ public static class StrategyStore
         };
     }
 
-    private static void EnsureOnce(string markerName, string sampleName, Func<StrategyDefinition> create)
+    private static void EnsureOnce(string markerName, string sampleName, Func<StrategyDefinition> create, string? folder = null)
     {
         try
         {
-            Directory.CreateDirectory(Folder);
-            string marker = Path.Combine(Folder, markerName);
+            Directory.CreateDirectory(folder ?? Folder);
+            string marker = Path.Combine(folder ?? Folder, markerName);
             if (File.Exists(marker)) return;
-            if (!File.Exists(PathFor(sampleName))) Save(create());
+            if (!File.Exists(PathFor(sampleName, folder))) Save(create(), folder);
             File.WriteAllText(marker, DateTime.UtcNow.ToString("o"));
         }
         catch { /* örnek eklenemezse önemli değil */ }

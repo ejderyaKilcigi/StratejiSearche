@@ -7,6 +7,7 @@ public partial class Form1 : Form
 {
     private static readonly Dictionary<string, (TimeSpan Span, double PerYear)> Intervals = new()
     {
+        ["5m"] = (TimeSpan.FromMinutes(5), 105120),
         ["15m"] = (TimeSpan.FromMinutes(15), 35040),
         ["30m"] = (TimeSpan.FromMinutes(30), 17520),
         ["1h"] = (TimeSpan.FromHours(1), 8760),
@@ -18,8 +19,9 @@ public partial class Form1 : Form
     private readonly AssetDataService _assets = new();
 
     private ComboBox cmbSymbol = null!, cmbInterval = null!, cmbStrategy = null!;
-    private NumericUpDown numDays = null!, numLev = null!, numSl = null!, numTp = null!, numFunding = null!;
-    private Label lblSummary = null!, lblStatus = null!;
+    private NumericUpDown numDays = null!, numLev = null!, numSl = null!, numTp = null!, numFunding = null!, numFee = null!, numSlip = null!;
+    private Label lblSummary = null!, lblStatus = null!, lblAudit = null!;
+    private readonly ToolTip _auditTip = new() { AutoPopDelay = 30_000 };
     private CheckBox chkLong = null!, chkShort = null!;
     private Button btnRun = null!, btnEditor = null!;
     private ScottPlot.WinForms.FormsPlot plotPrice = null!, plotEquity = null!;
@@ -74,15 +76,19 @@ public partial class Form1 : Form
         cmbSymbol.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { NormalizeSymbolBox(); e.SuppressKeyPress = true; } };
         var tips = new ToolTip();
         tips.SetToolTip(cmbSymbol, "Kripto çifti (BTCUSDT; 'AVAX' yazarsan USDT eklenir), hisse (ASELS.IS, AAPL), endeks (^XU100) ya da hakimiyet (BTC.D).");
-        cmbInterval = Combo(new[] { "15m", "30m", "1h", "4h", "1d" }, 72);
-        cmbInterval.SelectedIndex = 2;
+        cmbInterval = Combo(new[] { "5m", "15m", "30m", "1h", "4h", "1d" }, 72);
+        cmbInterval.SelectedItem = "1h";
         numDays = Num(7, 2000, 365, 0, 70);
-        cmbStrategy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, DisplayMember = "Name" };
+        cmbStrategy = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 290, DisplayMember = "Name" };
         numLev = Num(1, 10, 1, 0, 60);
         numSl = Num(0, 50, 3, 1, 60);
         numTp = Num(0, 100, 0, 1, 60);
-        numFunding = Num(-1, 1, 0.01m, 3, 65);   // %/8 saat; 0 = funding yok (spot gibi)
+        numFunding = Num(-1, 1, 0.01m, 3, 80);   // %/8 saat; 0 = funding yok (spot gibi)
         numFunding.Increment = 0.005m;
+        numFee = Num(0, 1, 0.05m, 3, 80);         // %/yön; Binance USDT-M vadeli standart taker %0,05, spot %0,1
+        numFee.Increment = 0.005m;
+        numSlip = Num(0, 1, 0.02m, 3, 80);
+        numSlip.Increment = 0.005m;
 
         chkLong = new CheckBox { Text = "Long", Checked = true, AutoSize = true };
         chkShort = new CheckBox { Text = "Short", Checked = true, AutoSize = true };
@@ -96,6 +102,8 @@ public partial class Form1 : Form
         btnRun = MarketWatchForm.AutoButton("▶ Testi Çalıştır (F5)");
         btnRun.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
         btnRun.Click += BtnRun_Click;
+        tips.SetToolTip(numFee, "Alış ve satışta ayrı ayrı kesilen komisyon. Vadeli taker %0,05, spot %0,1. Kendi oranını borsadan kontrol et.");
+        tips.SetToolTip(numSlip, "Emrin beklenen fiyattan ne kadar kötü gerçekleştiği (yön başına). Küçük coinlerde daha yüksektir.");
         var btnMarket = MarketWatchForm.AutoButton("Piyasa Takibi");
         btnMarket.Click += (_, _) => MarketWatchForm.ShowSingle(this);
         tips.SetToolTip(btnMarket, "Piyasa Takibi penceresine geç");
@@ -105,10 +113,18 @@ public partial class Form1 : Form
         AddField(top, "Gün sayısı", numDays);
         AddField(top, "Strateji", cmbStrategy);
         AddField(top, " ", btnEditor);
+        lblAudit = new Label { AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), Margin = new Padding(3, 5, 3, 0), Text = "—" };
+        AddField(top, "Denetim", lblAudit);
+        cmbStrategy.SelectedIndexChanged += (_, _) => UpdateAuditBadge();
+        cmbInterval.SelectedIndexChanged += (_, _) => UpdateAuditBadge();
+        Theme.Changed += UpdateAuditBadge;
+        FormClosed += (_, _) => Theme.Changed -= UpdateAuditBadge;
         AddField(top, "Kaldıraç (x)", numLev);
         AddField(top, "Stop-loss (%)", numSl);
         AddField(top, "Take-profit (%)", numTp);
         AddField(top, "Funding (%/8s)", numFunding);
+        AddField(top, "Komisyon (%)", numFee);
+        AddField(top, "Kayma (%)", numSlip);
         AddField(top, "Yönler", dirPanel);
         AddField(top, " ", btnRun);
         AddField(top, " ", btnMarket);
@@ -175,6 +191,7 @@ public partial class Form1 : Form
         _optTabs.TabPages.Add(BuildWalkForwardTab());
         _optTabs.TabPages.Add(BuildMultiCoinTab());
         _optTabs.TabPages.Add(BuildStressTab());
+        _optTabs.TabPages.Add(BuildRobustnessTab());
 
         _mainTabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Padding = new Point(16, 5) };
         var pBacktest = new TabPage("Backtest");
@@ -333,7 +350,7 @@ public partial class Form1 : Form
             case Keys.Control | Keys.D4: _mainTabs.SelectedIndex = 3; return true;
             case Keys.Escape:
                 // çalışan tarama / walk-forward / çoklu coin / bot taraması varsa iptal et
-                foreach (var b in new[] { btnSweepCancel, btnWfCancel, btnMcCancel, btnBsCancel })
+                foreach (var b in new[] { btnSweepCancel, btnWfCancel, btnMcCancel, btnBsCancel, btnRlCancel })
                     if (b.Enabled) { b.PerformClick(); return true; }
                 break;
         }
@@ -377,9 +394,13 @@ public partial class Form1 : Form
 
         cmbStrategy.Items.Clear();
         foreach (var s in list) cmbStrategy.Items.Add(s);
+        // açılan listede uzun adlar kesilmesin
+        cmbStrategy.DropDownWidth = Math.Max(cmbStrategy.Width, list.Select(s => TextRenderer.MeasureText(s.Name, cmbStrategy.Font).Width).DefaultIfEmpty().Max() + SystemInformation.VerticalScrollBarWidth + 8);
 
         int idx = select == null ? -1 : list.FindIndex(s => s.Name == select);
-        if (list.Count > 0) cmbStrategy.SelectedIndex = idx >= 0 ? idx : 0;
+        if (idx < 0) idx = Math.Max(0, list.FindIndex(s => !PresetStrategies.All.Any(p => p.Name == s.Name)));   // hazır stratejiler varsayılan seçim olmasın
+        if (list.Count > 0) cmbStrategy.SelectedIndex = idx;
+        UpdateAuditBadge();
     }
 
     private void BtnEditor_Click(object? sender, EventArgs e)
@@ -444,7 +465,7 @@ public partial class Form1 : Form
         }
     }
 
-    /// <summary>Üst çubuktaki kaldıraç, stop, hedef, funding ve yön ayarlarını okur.</summary>
+    /// <summary>Üst çubuktaki kaldıraç, stop, hedef, funding, komisyon, kayma ve yön ayarlarını okur.</summary>
     private BacktestSettings ReadSettings(double perYear) => new()
     {
         Leverage = numLev.Value,
@@ -453,6 +474,8 @@ public partial class Form1 : Form
         AllowLong = chkLong.Checked,
         AllowShort = chkShort.Checked,
         FundingRatePer8h = numFunding.Value / 100m,
+        FeeRate = numFee.Value / 100m,
+        SlippageRate = numSlip.Value / 100m,
         PeriodsPerYear = perYear
     };
 

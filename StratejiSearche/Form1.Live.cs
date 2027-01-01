@@ -90,7 +90,7 @@ public partial class Form1
             decimal others = _exchangeSlots.OthersNotional(slot);
             string text =
                 $"Paper pozisyonu değiştikçe GERÇEK hesaba market emri gönderilecek.\n\n" +
-                $"Hesap: {o.Describe()}\nSembol: {symbol}\nStrateji: {d.Def.Name}\nKaldıraç: {lev}x\n" +
+                $"Hesap: {o.Describe()}\nSembol: {symbol}\nStrateji: {d.Def.Name}\n{AuditStore.Describe(AuditStore.Find(d.Def, d.Interval))}\nKaldıraç: {lev}x\n" +
                 $"Pozisyon değeri: ≈ {notional:N2} USDT (teminat {o.MarginUsdt:N2} × {lev}x, üst sınır {o.MaxPositionUsdt:N2})\n" +
                 $"Diğer canlı işlemlerle toplam: ≈ {others + notional:N2} USDT (toplam sınır {o.MaxTotalUsdt:N2})\n" +
                 $"Günlük en fazla {o.MaxOrdersPerDay} açılış emri, bütün işlemler için ortak (bugün gönderilen: {Math.Min(LiveOrderCounterStore.Instance.Count(DateTime.UtcNow), o.MaxOrdersPerDay)})\n" +

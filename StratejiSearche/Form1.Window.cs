@@ -49,6 +49,8 @@ public partial class Form1
         numSl.Value = Clamp(numSl, s.StopLoss);
         numTp.Value = Clamp(numTp, s.TakeProfit);
         numFunding.Value = Clamp(numFunding, s.Funding);
+        numFee.Value = Clamp(numFee, s.Fee);
+        numSlip.Value = Clamp(numSlip, s.Slippage);
         numPaperCapital.Value = Clamp(numPaperCapital, s.PaperCapital);
         chkLong.Checked = s.Long;
         chkShort.Checked = s.Short;
@@ -85,6 +87,8 @@ public partial class Form1
             StopLoss = numSl.Value,
             TakeProfit = numTp.Value,
             Funding = numFunding.Value,
+            Fee = numFee.Value,
+            Slippage = numSlip.Value,
             Long = chkLong.Checked,
             Short = chkShort.Checked,
             PaperCapital = numPaperCapital.Value,
